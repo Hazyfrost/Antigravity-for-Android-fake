@@ -1,3 +1,5 @@
+> 声明：由于开发时间只有两天，其中许多功能还未完善。
+
 # Antigravity Remote App（Android 无头 WebView 远程控制壳）
 
 **简体中文** | [English](README.en.md)

@@ -1,3 +1,5 @@
+> Disclaimer: This project was developed in only two days, and many features are not yet fully polished.
+
 # Antigravity Remote App (Android Headless WebView Remote Control Shell)
 
 **English** | [简体中文](README.md)
