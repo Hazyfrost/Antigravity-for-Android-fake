@@ -8,6 +8,10 @@
 
 ## 1. 功能概览
 
+- **在会话中选择模型**：会话顶部提供模型选择入口，可切换当前会话使用的模型。
+- **远程终端**：通过生物识别验证后，可在手机端直接操作电脑上的 PowerShell / CMD 终端。
+- **在电脑上开启新会话**：通过 New chat 入口在电脑上新建会话，并在手机端继续操作。
+
 ### 1.1 Android 端
 
 - **无头 WebView 引擎**
@@ -173,7 +177,7 @@ python pc\bridge_autostart.py --no-tunnel       # 只开局域网 Bridge，不�
 ### 2.4 FCM 推送实现
 
 1. 在 Firebase 控制台创建 Android 应用并下载 `google-services.json`；不要把该文件提交到仓库。
-2. 运行 `python pc/make_fcm_config.py <google-services.json 路径>`，在本地生成 `app/src/main/assets/fcm-config.json`（已加入 `.gitignore`），再重新构建 APK。
+2. 运行 `python pc/make_fcm_config.py <google-services.json 路径>`，在本地生成 `app/src/main/assets/fcm-config.json`（仅本地保存，不要提交），再重新构建 APK。
 3. 将 Firebase 服务账号 JSON 放到 `pc/fcm-service-account.json`（或设置 `FCM_SERVICE_ACCOUNT`），用于 `pc/fcm_push.py` 调用 HTTP v1 API。
 4. 手机端首次连接后通过 `POST /fcm/register` 上报 Token；PC 端保存在配置目录的 `fcm_devices.json` 中。
 5. 发送推送示例：
@@ -233,7 +237,6 @@ python pc\fcm_push.py --title "状态" --body "电脑正在使用" --using-pc au
 │   ├── make_fcm_config.py              # google-services.json -> fcm-config.json
 │   └── keep_remote_alive.ps1           # 宿主机保活检查/恢复脚本
 ├── gradle/wrapper/ / gradlew / gradlew.bat / settings.gradle.kts / build.gradle.kts
-├── .gitignore
 ├── .gitattributes
 ├── release-whitelist.txt               # 发布文件白名单（不含密钥/临时/个人数据）
 └── README.md
@@ -267,7 +270,7 @@ $env:ANDROID_HOME = "C:\path\to\android-sdk"
 
 ### 4.2 可选 Release 签名
 
-复制 `keystore.properties.example` 为 `keystore.properties`（已忽略，不提交），或通过环境变量提供 `RELEASE_STORE_FILE`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`。升级安装必须保持同一签名，否则系统拒绝覆盖并会丢失 WebView 登录态。
+复制 `keystore.properties.example` 为 `keystore.properties`（仅保存在本地，不提交到仓库），或通过环境变量提供 `RELEASE_STORE_FILE`、`RELEASE_STORE_PASSWORD`、`RELEASE_KEY_ALIAS`、`RELEASE_KEY_PASSWORD`。升级安装必须保持同一签名，否则系统拒绝覆盖并会丢失 WebView 登录态。
 
 ### 4.3 安装到手机
 
@@ -300,18 +303,7 @@ python pc\bridge_autostart.py --status
 
 ## 5. 安全与隐私约定
 
-以下文件被 `.gitignore` 明确忽略，**不要提交**：
-
-- `keystore.properties`、`*.jks`、`*.keystore`
-- `local.properties`
-- `google-services.json`、`app/src/main/assets/fcm-config.json`
-- `pc/fcm-service-account*.json`
-- `pc/device_token.txt`、`pc/bridge-token.txt`、`pc/bridge-tunnel-url.txt`、`pc/bridge-public-url.txt`、`pc/cloudflared-token.txt`
-- `pc/bridge-autostart.pid`、`pc/bridge-audit.log`、`pc/.presence_state.json`、`pc/keepalive_heartbeat.json`
-- `pc/fcm_devices.json`
-- 本地调试文档、计划、截图与构建产物
-
-安全要点：
+使用与分发时请注意：
 
 - 不要把桥接服务直接暴露在公网明文 HTTP；公网访问请使用 Cloudflare Tunnel HTTPS 或带 TLS 的反向代理。
 - 桥接 Token 应使用长随机值；泄露后立即轮换并重新配对。
