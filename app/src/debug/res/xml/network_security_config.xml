@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Debug builds keep private-LAN HTTP bridge compatibility for local testing.
+     Release builds use the strict main config (HTTPS or loopback only). -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

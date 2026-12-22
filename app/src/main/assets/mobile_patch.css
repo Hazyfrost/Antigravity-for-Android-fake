@@ -1,0 +1,449 @@
+/*
+ * mobile_patch.css — externally hot-swappable WebView injection asset.
+ * Injected by WebViewClient.onPageFinished. Pure static text, no build step.
+ *
+ * Deliberately uses ONLY semantic attributes (aria-label / role / data-*)
+ * and generic element selectors. No build-generated (obfuscated) class names.
+ *
+ * Safe-area handling: MainActivity applies systemBars + displayCutout + IME insets
+ * to the native WebView container exactly once. Do NOT add env(safe-area-inset-*)
+ * padding here as well — doing so caused double padding and misaligned corners.
+ */
+
+/* ---- Viewport containment ----------------------------------------------- */
+html, body {
+  max-width: 100%;
+  overflow-x: hidden;
+  box-sizing: border-box;
+}
+
+/* ---- Code / pre / table horizontal scrolling ---------------------------- */
+pre, code {
+  overflow-x: auto;
+  max-width: 100%;
+  -webkit-overflow-scrolling: touch;
+}
+
+pre {
+  white-space: pre;
+  box-sizing: border-box;
+}
+
+table {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  box-sizing: border-box;
+}
+
+/* ---- Media must never blow out the mobile viewport ---------------------- */
+img, svg, video, canvas {
+  max-width: 100%;
+  height: auto;
+  box-sizing: border-box;
+}
+
+/* ---- Do not add generic main/article padding or margins here: they create
+ * white/transparent gutters around full-bleed official layouts (and made the
+ * page look misaligned with the system corners). Keep overflow containment only. */
+
+/* ---- Tighten excessive whitespace only on message bubbles ----------------- */
+[data-testid*="message"] {
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+p, ul, ol {
+  margin-top: 0.5em;
+  margin-bottom: 0.5em;
+}
+
+/* ---- Larger touch targets for common actions (>= 40px) ----------------- */
+button:not(.ag-context-pill),
+[role="button"]:not(.ag-context-pill),
+[aria-label*="发送"],
+[aria-label*="Send" i],
+[aria-label*="审批"],
+[aria-label*="Approve" i],
+[aria-label*="会话"],
+[aria-label*="Chat" i],
+[data-testid*="send"],
+[data-testid*="approve"],
+[data-testid*="session"] {
+  min-height: 40px;
+}
+
+/* ---- Prevent iOS zoom on input focus ----------------------------------- */
+textarea,
+input {
+  font-size: 16px;
+}
+
+/* ---- Per-conversation context usage pill / fallback chip ---------------- */
+.ag-context-pill {
+  display: inline-flex !important;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: none;
+  box-sizing: border-box;
+  min-height: 28px !important;
+  height: 28px;
+  padding: 0 10px;
+  margin: 0 4px 0 6px;
+  border: none;
+  border-radius: 999px;
+  background: #F0F4F9;
+  color: #444746;
+  font-family: "AgGeminiSans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  opacity: 0.94;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  vertical-align: middle;
+  max-width: 200px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .ag-context-pill {
+    background: #282A2C;
+    color: #C4C7C5;
+  }
+}
+
+.ag-context-pill:active {
+  opacity: 1;
+}
+
+.ag-context-pill[hidden] {
+  display: none !important;
+}
+
+.ag-context-pill svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.ag-context-pill .ag-ctx-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 160px;
+}
+
+.ag-context-pill.ag-ctx-warn {
+  color: #d97706;
+}
+
+@media (prefers-color-scheme: dark) {
+  .ag-context-pill.ag-ctx-warn {
+    color: #fbbf24;
+  }
+}
+
+[data-agy-context-toolbar] {
+  display: inline-flex !important;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+}
+
+[data-agy-context-toolbar] > [data-testid="model-selector-trigger"] {
+  min-width: 0;
+  flex: 0 1 auto;
+}
+
+/* Fallback: shown only when no model selector trigger can be located. */
+.ag-context-pill.ag-context-fallback {
+  position: fixed !important;
+  bottom: 64px;
+  right: 12px;
+  z-index: 2147482000;
+  margin: 0;
+  padding: 5px 9px;
+  min-height: 28px !important;
+  color: #ffffff;
+  background: rgba(28, 30, 34, 0.80);
+  border-color: rgba(255, 255, 255, 0.35);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.22);
+  opacity: 0.86;
+}
+
+/* ---- Shell UI (scoped to html[data-ag-shell="1"]) ----------------------- */
+
+/* Hide official web top-bar/OneBar/feedback chrome at frame 0 on BOTH outer frame and iframe
+ * (does NOT wait for data-ag-shell="1", so raw web chrome can NEVER flash through). */
+html:not([data-ag-tab="plain"]) .boqOnegoogleliteOgbOneGoogleBar,
+html:not([data-ag-tab="plain"]) .app-brand,
+html:not([data-ag-tab="plain"]) .header-feedback-btn,
+html:not([data-ag-tab="plain"]) [data-testid="mobile-title-bar"],
+html:not([data-ag-tab="plain"]) [data-testid="mobile-back-to-home"],
+html:not([data-ag-tab="plain"]) [data-testid="mobile-open-settings"],
+html:not([data-ag-tab="plain"]) [data-testid="mobile-reload-app"],
+html:not([data-ag-tab="plain"]) [data-testid="mobile-avatar-spacer"],
+html:not([data-ag-tab="plain"]) a[aria-label*="Google Account"],
+html[data-ag-shell="1"]:not([data-ag-tab="plain"]) [data-ag-shell-hide="1"],
+html[data-ag-shell="1"]:not([data-ag-tab="plain"]) [data-ag-shell-sidebar="1"] {
+  display: none !important;
+}
+
+html[data-ag-connecting="1"]:not([data-ag-tab="plain"]),
+html[data-ag-connecting="1"]:not([data-ag-tab="plain"]) body {
+  background: #FFFFFF !important;
+}
+
+html[data-ag-connecting="1"]:not([data-ag-tab="plain"]) body > * {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
+
+@media (prefers-color-scheme: dark) {
+  html[data-ag-connecting="1"]:not([data-ag-tab="plain"]),
+  html[data-ag-connecting="1"]:not([data-ag-tab="plain"]) body {
+    background: #131314 !important;
+  }
+}
+
+/* Small bottom breathing room on shell tabs. The native container already
+ * pads for the bottom nav bar, so only add ~24px here (no double padding). */
+html[data-ag-tab="automations"] body,
+html[data-ag-tab="plugins"] body,
+html[data-ag-tab="settings"] body {
+  padding-bottom: 24px !important;
+}
+
+/* Centered welcome/logo overlay shown on the New Chat tab. */
+#ag-shell-welcome {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 140px;
+  z-index: 2147481500;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  box-sizing: border-box;
+  pointer-events: auto;
+  text-align: center;
+  font-family: "Google Sans", "Product Sans", -apple-system, BlinkMacSystemFont,
+    "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  color: #202124;
+  background: #FFFFFF;
+}
+
+#ag-shell-welcome img {
+  width: 68px;
+  height: auto;
+  display: block;
+}
+
+@media (prefers-color-scheme: dark) {
+  #ag-shell-welcome {
+    color: #E3E3E3;
+    background: #131314;
+  }
+}
+
+html[data-theme="dark"] #ag-shell-welcome,
+html.dark #ag-shell-welcome,
+body.dark #ag-shell-welcome,
+[data-theme="dark"] #ag-shell-welcome {
+  color: #E3E3E3;
+  background: #131314;
+}
+
+html:not([data-ag-tab="newchat"]) #ag-shell-welcome {
+  display: none !important;
+}
+
+/* Rounded Gemini-style typography in WebView. */
+html[data-ag-shell="1"],
+html[data-ag-shell="1"] body,
+html[data-ag-shell="1"] button,
+html[data-ag-shell="1"] input,
+html[data-ag-shell="1"] textarea {
+  font-family: "Plus Jakarta Sans", "Google Sans", "Google Sans Text", ui-rounded, -apple-system, sans-serif !important;
+}
+
+/* Tighten composer bottom spacing & restyle into Image 4 Gemini pill style. */
+html[data-ag-tab="newchat"] [data-testid="agent-input-box"],
+html[data-ag-tab="conversation"] [data-testid="agent-input-box"] {
+  position: relative !important;
+  z-index: 2 !important;
+  margin-bottom: 6px !important;
+  border-radius: 28px !important;
+  border: 1px solid rgba(255, 255, 255, 0.85) !important;
+  box-shadow: 0 4px 18px rgba(42, 132, 255, 0.14), 0 1px 4px rgba(0, 0, 0, 0.06) !important;
+  background: #FFFFFF !important;
+  overflow: visible !important;
+}
+
+/* Crop away opaque white rectangular wrappers around the pill so the bright sky-blue aura shows cleanly around its rounded corners. */
+html[data-ag-tab="newchat"] :has(> [data-testid="agent-input-box"]),
+html[data-ag-tab="conversation"] :has(> [data-testid="agent-input-box"]) {
+  background: linear-gradient(
+    to top,
+    rgba(92, 178, 255, 0.72) 0%,
+    rgba(136, 204, 255, 0.42) 44%,
+    rgba(182, 226, 255, 0.14) 76%,
+    rgba(210, 238, 255, 0) 100%
+  ) !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+html[data-ag-tab="newchat"] :has(> :has(> [data-testid="agent-input-box"])),
+html[data-ag-tab="conversation"] :has(> :has(> [data-testid="agent-input-box"])) {
+  background: transparent !important;
+  border-top-color: transparent !important;
+}
+
+/* Composer icon scaling: left + button 2x, other composer icons 1.5x. */
+html[data-ag-tab="newchat"] [data-testid="add-context-button"],
+html[data-ag-tab="conversation"] [data-testid="add-context-button"] {
+  width: 44px !important;
+  height: 44px !important;
+  min-width: 44px !important;
+  min-height: 44px !important;
+}
+
+html[data-ag-tab="newchat"] [data-testid="add-context-button"] svg,
+html[data-ag-tab="conversation"] [data-testid="add-context-button"] svg {
+  width: 34px !important;
+  height: 34px !important;
+  transform: scale(1.15) !important;
+}
+
+html[data-ag-tab="newchat"] [data-testid="agent-input-box"] button:not([data-testid="add-context-button"]):not([data-ag-moved-to-topbar="1"]):not(.ag-context-pill) svg,
+html[data-ag-tab="conversation"] [data-testid="agent-input-box"] button:not([data-testid="add-context-button"]):not([data-ag-moved-to-topbar="1"]):not(.ag-context-pill) svg {
+  transform: scale(1.5) !important;
+}
+
+/* Light-blue circular send button (1.25x larger) with upward-pointing arrow. */
+html[data-ag-tab="newchat"] [data-testid="agent-input-box"] [data-testid="send-button"],
+html[data-ag-tab="conversation"] [data-testid="agent-input-box"] [data-testid="send-button"] {
+  background: #CBE3FF !important;
+  color: #0B57D0 !important;
+  border-radius: 9999px !important;
+  transform: scale(1.25) !important;
+  margin-right: 4px !important;
+  box-shadow: 0 1px 4px rgba(11, 87, 208, 0.14) !important;
+}
+
+html[data-ag-tab="newchat"] [data-testid="agent-input-box"] [data-testid="send-button"] svg,
+html[data-ag-tab="conversation"] [data-testid="agent-input-box"] [data-testid="send-button"] svg {
+  color: #0B57D0 !important;
+  stroke: #0B57D0 !important;
+  transform: scale(1.35) rotate(-90deg) !important;
+}
+
+@media (prefers-color-scheme: dark) {
+  html[data-ag-tab="newchat"] [data-testid="agent-input-box"],
+  html[data-ag-tab="conversation"] [data-testid="agent-input-box"] {
+    background: #1E1F20 !important;
+    border-color: rgba(255, 255, 255, 0.12) !important;
+    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35) !important;
+  }
+
+  html[data-ag-tab="newchat"] :has(> [data-testid="agent-input-box"]),
+  html[data-ag-tab="conversation"] :has(> [data-testid="agent-input-box"]) {
+    background: linear-gradient(
+      to top,
+      rgba(66, 158, 255, 0.44) 0%,
+      rgba(96, 178, 255, 0.20) 48%,
+      rgba(96, 178, 255, 0) 100%
+    ) !important;
+  }
+
+  html[data-ag-tab="newchat"] [data-testid="agent-input-box"] [data-testid="send-button"],
+  html[data-ag-tab="conversation"] [data-testid="agent-input-box"] [data-testid="send-button"] {
+    background: #274B78 !important;
+    color: #D3E3FD !important;
+  }
+
+  html[data-ag-tab="newchat"] [data-testid="agent-input-box"] [data-testid="send-button"] svg,
+  html[data-ag-tab="conversation"] [data-testid="agent-input-box"] [data-testid="send-button"] svg {
+    color: #D3E3FD !important;
+    stroke: #D3E3FD !important;
+  }
+}
+
+/* Let messages scroll cleanly underneath the translucent 132dp fading top bar. */
+html[data-ag-tab="conversation"] [data-testid="mobile-title-bar"],
+html[data-ag-tab="conversation"] button[aria-label="Scroll to Top" i],
+html[data-ag-tab="conversation"] button[aria-label*="Scroll to top" i] {
+  display: none !important;
+}
+
+html[data-ag-tab="conversation"] [data-testid="conversation-view"] {
+  padding-top: 0 !important;
+}
+
+html[data-ag-tab="conversation"] [data-testid="autoscroll-viewport"] {
+  padding-top: 72px !important;
+}
+
+/* Controls moved to the native top bar stay mounted for React popovers/clicks but visually hidden. */
+html[data-ag-shell="1"] [data-ag-moved-to-topbar="1"]:not(.ag-context-pill) {
+  position: absolute !important;
+  width: 1px !important;
+  height: 1px !important;
+  overflow: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+html[data-ag-tab="newchat"] body,
+html[data-ag-tab="conversation"] body {
+  padding-bottom: 0 !important;
+}
+
+/* Full-screen clean Settings sheet (hide drag grabber & backdrop; full height). */
+html[data-ag-tab="settings"] [data-testid="bottom-sheet-backdrop"],
+html[data-ag-tab="settings"] [data-testid="bottom-sheet-grabber"] {
+  display: none !important;
+}
+
+html[data-ag-tab="settings"] [data-testid="bottom-sheet"] {
+  position: fixed !important;
+  inset: 0 !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  bottom: 0 !important;
+  width: 100vw !important;
+  max-width: 100vw !important;
+  height: 100vh !important;
+  max-height: 100vh !important;
+  border-radius: 0 !important;
+  margin: 0 !important;
+  padding-top: 56px !important;
+  overflow-y: auto !important;
+  box-shadow: none !important;
+}
+
+/* Fallback injected Settings rows (when official rows can't be matched). */
+[data-ag-shell-injected="1"] {
+  cursor: pointer;
+}
+
+[data-ag-shell-injected="1"] svg {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 24px;
+}

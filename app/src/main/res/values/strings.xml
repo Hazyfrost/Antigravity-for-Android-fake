@@ -1,0 +1,227 @@
+<resources>
+    <string name="app_name">Antigravity</string>
+    <string name="notification_channel_name">Keep-alive service</string>
+    <string name="notification_channel_desc">Keeps the Antigravity page connected in the background</string>
+    <string name="notification_title">Antigravity is running</string>
+    <string name="notification_text">Maintaining the connection to your computer in the background</string>
+    <string name="action_reload">Reload</string>
+    <string name="action_stop">Stop keep-alive</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_close">Close</string>
+    <string name="action_refresh">Refresh</string>
+    <string name="action_save">Save</string>
+    <string name="action_ok">OK</string>
+    <string name="action_enable">Enable</string>
+    <string name="action_allow">Allow</string>
+    <string name="action_open">Open</string>
+
+    <!-- Legacy action labels kept for shared resources -->
+    <string name="menu_refresh">Refresh page</string>
+    <string name="menu_clear_cache">Clear cache &amp; reconnect</string>
+    <string name="menu_scroll_bottom">Back to bottom</string>
+    <string name="menu_toggle_ua">Switch desktop/mobile UA</string>
+    <string name="menu_battery_settings">Keep-alive permissions settings</string>
+    <string name="menu_scan_qr">Scan to connect</string>
+    <string name="menu_terminal">Remote terminal</string>
+    <string name="menu_pc_bridge">PC bridge &amp; push settings</string>
+    <string name="menu_diagnostics">Connection diagnostics</string>
+    <string name="menu_pc_status">PC status overview</string>
+    <string name="menu_quiet_hours">Quiet hours</string>
+    <string name="menu_toggle_lightweight">Lightweight keep-alive</string>
+    <string name="menu_toggle_snapshot_preview">Cold-start message preview</string>
+    <string name="menu_clear_snapshot">Clear snapshot cache</string>
+    <string name="guide_hint">Keep-alive suggestions</string>
+    <string name="guide_enable_notification">Allow notifications</string>
+    <string name="guide_disable_battery_opt">Disable battery optimization</string>
+    <string name="guide_dismiss">Got it</string>
+    <string name="file_chooser_title">Choose file</string>
+    <string name="toast_desktop_ua">Switched to desktop UA</string>
+    <string name="toast_mobile_ua">Switched to mobile UA</string>
+
+    <!-- Smart notification channels -->
+    <string name="alert_channel_loud_name">Important alerts (sound/vibration)</string>
+    <string name="alert_channel_loud_desc">Alerts you with sound and vibration when you are not using your computer</string>
+    <string name="alert_channel_silent_name">Silent alerts</string>
+    <string name="alert_channel_silent_desc">Shows notifications silently while you are using your computer</string>
+    <string name="alert_default_title">Antigravity alert</string>
+    <string name="notification_perm_denied">Notification permission is not granted; cannot show alerts</string>
+    <string name="notif_action_open_terminal">Open terminal</string>
+    <string name="notif_action_mute_15m">Mute 15 min</string>
+    <string name="notif_action_dismiss">Mark read</string>
+    <string name="notif_summary_title">Antigravity notifications (%1$d conversations)</string>
+
+    <!-- QR pairing -->
+    <string name="qr_scan_prompt">Scan an Antigravity remote control QR code (for remote connection only — cannot be used to sign in)</string>
+    <string name="qr_scan_cancel">Cancel scan</string>
+    <string name="qr_scan_camera_denied">Camera permission is required to scan a QR code</string>
+    <string name="qr_scan_invalid">Not a valid official Antigravity QR code</string>
+    <string name="qr_scan_not_official">Rejected a non-official domain link</string>
+    <string name="qr_scan_opened">Official QR code recognized, connecting</string>
+    <string name="qr_scan_no_camera">No usable camera detected</string>
+    <string name="qr_scan_failed">Scan failed, please try again</string>
+    <string name="qr_scan_flashlight">Flashlight</string>
+    <string name="qr_scan_gallery">Gallery</string>
+
+    <!-- Terminal / bridge -->
+    <string name="floating_capsule_desc">Floating toolbar</string>
+    <string name="toast_lightweight_on">Switched to lightweight keep-alive (warm hold for 10 minutes, then relies on FCM push and quick reconnect)</string>
+    <string name="toast_lightweight_off">Restored persistent keep-alive foreground service</string>
+    <string name="bridge_dialog_title">PC bridge &amp; push settings</string>
+    <string name="bridge_allow_private_http">Allow private network HTTP (loopback / LAN / Tailscale)</string>
+    <string name="bridge_url_hint">Bridge URL, e.g. http://192.168.1.10:51002</string>
+    <string name="bridge_token_hint">Bridge access token (X-Bridge-Token)</string>
+    <string name="bridge_fcm_token_label">Device FCM token</string>
+    <string name="bridge_fcm_not_configured">Firebase not configured (assets/fcm-config.json missing)</string>
+    <string name="bridge_copy_token">Copy token</string>
+    <string name="bridge_save">Save</string>
+    <string name="bridge_cancel">Cancel</string>
+    <string name="bridge_saved">Bridge settings saved</string>
+    <string name="bridge_copied">Token copied to clipboard</string>
+    <string name="bridge_diagnose">Connection diagnostics</string>
+    <string name="bridge_sync_fcm">Sync FCM token now</string>
+    <string name="bridge_pair_scan">Scan to pair PC bridge</string>
+    <string name="bridge_pair_confirm_title">Pair this PC bridge?</string>
+    <string name="bridge_pair_confirm_msg">The bridge URL will be set to:\n%1$s\n\nContinue only if this is your own computer.</string>
+    <string name="bridge_pair_ok">Pair</string>
+    <string name="bridge_pair_invalid">Not a valid bridge pairing QR code</string>
+    <string name="bridge_pair_success">Bridge paired; token saved encrypted</string>
+    <string name="bridge_pair_failed">Bridge pairing failed: %1$s</string>
+    <string name="bridge_pair_prompt">Scan the PC bridge pairing QR code (python pc/bridge_server.py --pair)</string>
+    <string name="bridge_invalid_url">Invalid bridge URL: public hosts require HTTPS; private HTTP is only allowed for loopback, LAN, or Tailscale</string>
+    <string name="terminal_title">Remote Terminal</string>
+    <string name="terminal_new_session">New</string>
+    <string name="terminal_close_session">Close</string>
+    <string name="terminal_input_hint">Type a command and send…</string>
+    <string name="terminal_send">Send</string>
+    <string name="terminal_clear">Clear</string>
+    <string name="terminal_ctrl_c">Ctrl+C</string>
+    <string name="terminal_ctrl_d">Ctrl+D</string>
+    <string name="terminal_esc">Esc</string>
+    <string name="terminal_tab">Tab</string>
+    <string name="terminal_up">↑</string>
+    <string name="terminal_down">↓</string>
+    <string name="terminal_left">←</string>
+    <string name="terminal_right">→</string>
+    <string name="terminal_not_configured">Set the bridge URL and token in Settings &gt; Connection first</string>
+    <string name="terminal_offline">Cannot reach the PC bridge. Make sure your computer is online and the bridge is running.</string>
+    <string name="terminal_connected">Connected to PC terminal</string>
+    <string name="terminal_auth_required">Verify your identity before opening the remote terminal</string>
+    <string name="terminal_auth_title">Verify identity to open Remote Terminal</string>
+    <string name="terminal_auth_subtitle">Use fingerprint, face, or your device screen lock</string>
+    <string name="terminal_auth_cancel">Cancel</string>
+    <string name="terminal_auth_failed">Authentication failed</string>
+    <string name="terminal_auth_unavailable">Enable a screen lock or biometric in system settings first</string>
+
+    <!-- Cold-start snapshot -->
+    <string name="snapshot_syncing">Syncing latest conversation…</string>
+    <string name="snapshot_skip">Open web page</string>
+    <string name="snapshot_role_user">You</string>
+    <string name="snapshot_role_assistant">Antigravity</string>
+    <string name="toast_snapshot_preview_on">Cold-start message preview enabled</string>
+    <string name="toast_snapshot_preview_off">Cold-start message preview disabled and local snapshot cleared</string>
+    <string name="toast_snapshot_cleared">Snapshot cache cleared</string>
+
+    <!-- Quiet hours / status -->
+    <string name="quiet_dialog_title">Quiet hours</string>
+    <string name="quiet_enable">Enable quiet hours (silent notifications only)</string>
+    <string name="quiet_start">Start time: %1$s</string>
+    <string name="quiet_end">End time: %1$s</string>
+    <string name="quiet_saved">Quiet hours saved</string>
+    <string name="pc_status_title">PC status overview</string>
+    <string name="pc_status_loading">Fetching PC status…</string>
+
+    <!-- Bottom navigation -->
+    <string name="nav_conversations">Conversations</string>
+    <string name="nav_automations">Automations</string>
+    <string name="nav_terminal">Terminal</string>
+    <string name="nav_plugins">Plugins</string>
+    <string name="nav_profile">Profile</string>
+
+    <!-- Conversations -->
+    <string name="conversations_search_hint">Search conversations</string>
+    <string name="conversations_empty">No conversations yet</string>
+    <string name="conversations_empty_hint">Start a new chat and your conversations will appear here.</string>
+    <string name="conversations_loading">Loading conversations…</string>
+    <string name="conversations_new_chat">Start</string>
+    <string name="conversations_pinned">Pinned</string>
+    <string name="conversations_untitled">Untitled conversation</string>
+    <string name="toast_conversation_unavailable">Could not open that conversation</string>
+
+    <!-- Conversation card -->
+    <string name="card_back">Back to conversations</string>
+    <string name="card_new_chat">New chat</string>
+    <string name="card_greeting_default">Hey, what should we build today?</string>
+    <string name="card_greeting_named">Hey %1$s, what should we build today?</string>
+    <string name="card_loading">Connecting to Antigravity…</string>
+
+    <!-- Profile -->
+    <string name="profile_title">Profile</string>
+    <string name="profile_add_account">Add another account</string>
+    <string name="profile_scan_connect">Scan to connect</string>
+    <string name="profile_sign_in">Sign in</string>
+    <string name="profile_sign_out">Sign out</string>
+    <string name="profile_upgrade_ultra">Upgrade to Ultra</string>
+    <string name="profile_upgrade_pro">Upgrade to Pro</string>
+    <string name="profile_manage_ultra">Manage Ultra plan</string>
+    <string name="profile_ai_plans">Google AI plans</string>
+    <string name="profile_settings">Settings</string>
+    <string name="profile_connection_shortcut">Connection</string>
+    <string name="profile_connection_desc">Bridge, keep-alive, diagnostics and cache</string>
+    <string name="profile_sign_out_title">Sign out?</string>
+    <string name="profile_sign_out_msg">This will sign out your Google account from the in-app browser. Local bridge and keep-alive settings are kept.</string>
+    <string name="profile_sign_out_ok">Sign out</string>
+    <string name="profile_signed_out">Signed out</string>
+    <string name="profile_plan_free">Free</string>
+    <string name="profile_plan_pro">Pro</string>
+    <string name="profile_plan_ultra">Ultra</string>
+    <string name="toast_account_add_failed">Could not open the account picker</string>
+    <string name="toast_upgrade_unavailable">Upgrade option is not available on this page right now</string>
+    <string name="toast_settings_unavailable">Could not open official Settings</string>
+
+    <!-- Settings / Connection / Notifications -->
+    <string name="settings_title">Settings</string>
+    <string name="settings_fallback_hint">Showing local shortcuts because the official Settings page could not be opened.</string>
+    <string name="settings_open_official">Open official Settings</string>
+    <string name="settings_connection">Connection</string>
+    <string name="settings_connection_desc">Bridge, keep-alive, diagnostics and cache</string>
+    <string name="settings_notifications">Notifications</string>
+    <string name="settings_notifications_desc">Permission and quiet hours</string>
+    <string name="connection_title">Connection</string>
+    <string name="connection_clear_cache">Clear cache &amp; reconnect</string>
+    <string name="connection_clear_cache_desc">Clear page cache and reload Antigravity</string>
+    <string name="connection_clear_cache_confirm_title">Clear cache &amp; reconnect?</string>
+    <string name="connection_clear_cache_confirm_msg">The official page will reload. You may need to sign in again if the session was cached.</string>
+    <string name="connection_clear_cache_ok">Clear &amp; reconnect</string>
+    <string name="connection_cache_cleared">Cache cleared, reconnecting…</string>
+    <string name="connection_bridge">PC bridge &amp; push settings</string>
+    <string name="connection_bridge_desc">Bridge URL, token, pairing and FCM push</string>
+    <string name="connection_diagnostics">Connection diagnostics</string>
+    <string name="connection_diagnostics_desc">Test config, bridge health, protocol and push</string>
+    <string name="connection_pc_status">PC status overview</string>
+    <string name="connection_pc_status_desc">Bridge, desktop presence and keep-alive</string>
+    <string name="connection_lightweight">Lightweight keep-alive</string>
+    <string name="connection_lightweight_on_desc">Warm hold for 10 minutes, then relies on FCM push</string>
+    <string name="connection_lightweight_off_desc">Persistent foreground service keeps the page connected</string>
+    <string name="connection_keepalive_permissions">Keep-alive permissions settings</string>
+    <string name="connection_keepalive_permissions_desc">Battery optimization and notification permission</string>
+    <string name="connection_permissions_battery_ok">Battery optimization disabled</string>
+    <string name="connection_permissions_battery_needed">Battery optimization enabled — tap to disable</string>
+    <string name="connection_permissions_notify_ok">Notifications allowed</string>
+    <string name="connection_permissions_notify_needed">Notifications not allowed — tap to allow</string>
+    <string name="notifications_title">Notifications</string>
+    <string name="notifications_permission">Notification permission</string>
+    <string name="notifications_permission_granted">Allowed</string>
+    <string name="notifications_permission_denied">Not allowed — tap to allow</string>
+    <string name="notifications_quiet_hours">Quiet hours</string>
+    <string name="notifications_quiet_on">On (%1$s – %2$s)</string>
+    <string name="notifications_quiet_off">Off</string>
+    <string name="notifications_quiet_hint">During quiet hours notifications still appear, but without sound or vibration.</string>
+    <string name="notifications_start_time">Start time</string>
+    <string name="notifications_end_time">End time</string>
+    <string name="notifications_quiet_saved">Quiet hours saved</string>
+    <string name="toast_battery_opt_disabled">Battery optimization is already disabled</string>
+    <string name="toast_battery_settings_unavailable">Unable to open battery optimization settings</string>
+    <string name="toast_fcm_syncing">Syncing FCM token…</string>
+    <string name="toast_fcm_sync_started">FCM token sync started</string>
+    <string name="toast_notifications_not_available">Notification settings are not available right now</string>
+</resources>

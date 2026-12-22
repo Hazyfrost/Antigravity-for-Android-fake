@@ -1,0 +1,13 @@
+# Keep dev/plan/debug/runtime files out of git archive exports (auxiliary to release-whitelist.txt)
+.agent export-ignore
+NEON_REVIEW_REQUEST.md export-ignore
+handoff.md export-ignore
+requirements.md export-ignore
+local.properties export-ignore
+app/src/debug export-ignore
+pc/bridge-token.txt export-ignore
+pc/bridge-tunnel-url.txt export-ignore
+pc/bridge-public-url.txt export-ignore
+pc/cloudflared-token.txt export-ignore
+pc/bridge-autostart.pid export-ignore
+pc/bridge-audit.log export-ignore
