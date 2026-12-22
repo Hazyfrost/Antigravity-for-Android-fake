@@ -50,6 +50,9 @@ An Android native shell + Windows host bridge toolkit for `https://antigravity.g
 - **Cloudflare Tunnel automatic integration** (`pc/bridge_autostart.py`)
   - Watches for the Antigravity process and automatically starts Bridge and `cloudflared`; stops them on exit.
   - Supports temporary Quick Tunnel (`https://*.trycloudflare.com`) and named persistent tunnels; automatically parses and saves the tunnel URL and pushes it to paired phones via FCM.
+- **One-click self-hosted Firebase setup** (`pc/setup_firebase.py` / `pc/setup_firebase.cmd`)
+  - Creates a dedicated Firebase project and Android app under each user's own Google account, plus a sanitized client config and a least-privilege FCM sender service account.
+  - Uses an isolated local `gcloud` config directory; when `gcloud` is missing, Windows can optionally download the official portable build into local app data, keeping credentials out of the repository.
 - **Self-hosted FCM push** (`pc/fcm_push.py`)
   - Sends data-only high-priority messages using the Firebase HTTP v1 API and a local service account; no shared Topic; unicast per device token.
   - `pc/presence.py` detects whether the PC is in use and dynamically selects loud or silent notification channels.
@@ -122,7 +125,8 @@ The two main links are independent yet work together:
   - `SecretStore` encrypts the bridge token with Android Keystore; legacy plaintext is migrated and cleared automatically.
   - Only HTTPS, or HTTP to private networks / loopback / CGNAT / Tailscale, is allowed; public-IP cleartext is rejected.
 - **FCM receive and tunnel switching**
-  - The app initializes Firebase at runtime from `assets/fcm-config.json` (no Gradle plugin, no hardcoded keys).
+  - The app initializes Firebase at runtime in order: `assets/fcm-config.json` → app-private cache → authenticated `GET /fcm/client-config` from the paired PC bridge (no Gradle plugin, no hardcoded keys).
+  - The bridge only returns public client fields, which are format-validated and cached in app-private storage; the service-account private key never reaches the phone.
   - `FcmConfig` obtains the device token and reports it via `POST /fcm/register`; `PushService` receives data-only messages.
   - On receiving `event_type=bridge_url_update`, it validates the new URL and updates the local bridge address automatically, enabling seamless switching after the Cloudflare Quick Tunnel domain changes.
 
@@ -166,6 +170,7 @@ python pc\bridge_autostart.py --no-tunnel       # Run LAN-only Bridge without a 
 | `POST` | `/pair/exchange` | Unauthenticated pairing-code exchange; returns a one-time token |
 | `POST` | `/pair/rotate` | Rotate the pairing code / QR code |
 | `POST` | `/fcm/register` | Register/update a device FCM token (up to 8 devices) |
+| `GET` | `/fcm/client-config` | Authenticated sanitized public Firebase client config (never the service-account private key) |
 | `GET` | `/context?conversationId=&modelName=` | Estimate context usage and model limit per conversation |
 | `GET` | `/conversation/recent?conversationId=&limit=30` | Read recent conversation summary (cold-start snapshot fallback) |
 | `GET` | `/presence` | Whether the PC is in use and the reason |
@@ -180,13 +185,19 @@ python pc\bridge_autostart.py --no-tunnel       # Run LAN-only Bridge without a 
 
 ### 2.4 FCM Push Implementation
 
-1. Create an Android app in the Firebase console and download `google-services.json`; do not commit this file to the repository.
-2. Run `python pc/make_fcm_config.py <path-to-google-services.json>` to generate `app/src/main/assets/fcm-config.json` locally (keep it local; do not commit), then rebuild the APK.
-3. Place the Firebase service-account JSON at `pc/fcm-service-account.json` (or set `FCM_SERVICE_ACCOUNT`) for `pc/fcm_push.py` to call the HTTP v1 API.
-4. After the phone connects for the first time, it reports its token via `POST /fcm/register`; the PC stores it in `fcm_devices.json` in the config directory.
-5. Push examples:
+The recommended path is the one-click script, which gives every user a dedicated Firebase project (nothing shared, and no real credentials in the repository):
+
+1. On Windows, double-click `pc\setup_firebase.cmd` or run `python pc\setup_firebase.py`. The script signs in to Google with an isolated local `gcloud` config, creates a dedicated project (or reuses one via `--project-id`), enables Firebase/FCM APIs, and registers the Android app `com.antigravity.remoteapp`; if `gcloud` is missing, Windows can download the official portable build into local app data.
+2. The script writes the sanitized client config locally to `app/src/main/assets/fcm-config.json` and to `fcm-client-config.json` in the runtime config directory, then creates a service account with only `roles/firebasecloudmessaging.admin` and saves its private key to `pc/fcm-service-account.json` (kept local only; never committed or bundled in the APK).
+3. Restart the PC Bridge (`python pc\bridge_autostart.py`). Pairing still uses the existing QR code / pairing-code flow.
+4. After pairing with the bridge, the app automatically fetches the public client config via authenticated `GET /fcm/client-config`, initializes Firebase, and reports its token through `POST /fcm/register`; the PC stores it in `fcm_devices.json` in the config directory. No APK rebuild is required per phone.
+5. The service account is only used by `pc/fcm_push.py` on the PC (requires `python -m pip install google-auth`); override default paths with `FCM_SERVICE_ACCOUNT` or `FCM_CLIENT_CONFIG`. `--dry-run` only prints the plan without network calls or file changes.
+6. For manual setup, you can still create an Android app in the Firebase console, download `google-services.json`, run `python pc/make_fcm_config.py <path-to-google-services.json>` to generate local `app/src/main/assets/fcm-config.json`, and place the service-account JSON at `pc/fcm-service-account.json`.
+7. Push examples:
 
 ```powershell
+python pc\setup_firebase.py --dry-run
+python pc\setup_firebase.py
 python pc\fcm_push.py --title "Build finished" --body "Task completed" --deep-link "https://antigravity.google.com/c/<uuid>"
 python pc\fcm_push.py --title "Status" --body "PC is in use" --using-pc auto
 ```
@@ -239,7 +250,12 @@ python pc\fcm_push.py --title "Status" --body "PC is in use" --using-pc auto
 │   ├── fcm_push.py                     # FCM HTTP v1 push script
 │   ├── presence.py                     # PC activity detection
 │   ├── make_fcm_config.py              # google-services.json -> fcm-config.json
+│   ├── setup_firebase.py               # one-click dedicated Firebase project and local config
+│   ├── setup_firebase.cmd              # Windows double-click launcher
 │   └── keep_remote_alive.ps1           # host keep-alive check/recovery script
+├── templates/
+│   ├── fcm-config.template.json        # sanitized client config template (placeholders)
+│   └── fcm-service-account.template.json # service-account JSON shape template (placeholders)
 ├── gradle/wrapper/ / gradlew / gradlew.bat / settings.gradle.kts / build.gradle.kts
 ├── .gitattributes
 ├── release-whitelist.txt               # release file allowlist (no secrets/temp/personal data)
@@ -254,8 +270,9 @@ python pc\fcm_push.py --title "Status" --body "PC is in use" --using-pc auto
 - JDK 17
 - Android SDK Platform 35 / Build-Tools
 - Gradle Wrapper 8.9 (included in the project)
-- Python 3.10+ (to run PC Bridge / FCM scripts)
+- Python 3.10+ (to run PC Bridge / FCM scripts; `google-auth` is required to send FCM pushes)
 - Windows host (for Antigravity Remote Control and the optional local model proxy)
+- Google Cloud CLI (optional, used by the one-click Firebase setup script; Windows can download a portable build into local app data if missing)
 - `cloudflared` (optional; required when enabling the public tunnel)
 
 ### 4.1 Build the Android APK
@@ -298,6 +315,8 @@ python pc\bridge_autostart.py --install-startup
 python pc\bridge_autostart.py --status
 ```
 
+For first-time FCM setup, run `pc\setup_firebase.cmd` (or `python pc\setup_firebase.py`) from Section 2.4 before starting the bridge.
+
 On the phone, open the floating capsule → "PC Bridge & Push Settings" → enter `https://<trycloudflare-url>` and the matching token, or use "Scan to pair PC Bridge" to scan the one-time pairing QR code. For a permanent named tunnel, write the fixed domain to `pc/bridge-public-url.txt` and configure `CLOUDFLARE_TUNNEL_TOKEN` or `pc/cloudflared-token.txt`.
 
 ### 4.5 Local Proxy and Model Link
@@ -313,6 +332,7 @@ Please note when using and distributing:
 - Do not expose the bridge service directly over plaintext HTTP on the public internet; for public access, use Cloudflare Tunnel HTTPS or a TLS-terminating reverse proxy.
 - Use a long random value for the bridge token; if it leaks, rotate it immediately and pair again.
 - FCM does not use a shared Topic, avoiding arbitrary subscriptions to pushes; devices must join via a one-time pairing QR code.
+- Each user runs the one-click script to create their own Firebase project; the APK and repository contain no real Firebase credentials. The PC Bridge only serves validated public client fields to authenticated devices; the service-account private key stays on the PC and is never logged.
 - The main WebView renders no page pixels and blocks image, audio, video, and font resources; the only visible WebView is the OAuth popup used for Google sign-in.
 - The remote terminal is gated by biometric verification and a 60-second one-time token; the PC side can add `--no-terminal` to disable terminal capability.
 
@@ -323,5 +343,5 @@ Please note when using and distributing:
 - The main WebView is now a headless engine and no longer outputs pixels; conversation-card UI that relied on WebView rendering needs to be gradually replaced by native chat UI. Currently the native shell mainly hosts Conversations / Profile / Settings / Notifications / Terminal / Diagnostics / floating menu screens.
 - The OAuth child WebView must remain visible to complete Google sign-in; it is the only WebView that retains rendering.
 - The PC terminal is implemented with child-process pipes; `Ctrl+C` is simulated by terminating and recreating the current shell session and is not fully equivalent to a real ConPTY interrupt.
-- Firebase configuration, service accounts, and device tokens are not distributed with the repository; generate them locally as described in Section 2.4.
+- The repository contains no real Firebase credentials; each user creates their own Firebase project, client config, and service account via the one-click script in Section 2.4.
 - Long-term background keep-alive on real devices, OEM battery policies, real QR pairing, and long-running terminal network switching still require verification on actual devices.

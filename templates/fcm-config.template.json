@@ -1,0 +1,7 @@
+{
+  "project_id": "YOUR_FIREBASE_PROJECT_ID",
+  "mobilesdk_app_id": "1:YOUR_PROJECT_NUMBER:android:YOUR_APP_HASH",
+  "gcm_defaultSenderId": "YOUR_PROJECT_NUMBER",
+  "api_key": "YOUR_FIREBASE_ANDROID_API_KEY",
+  "storage_bucket": "YOUR_FIREBASE_PROJECT_ID.appspot.com"
+}

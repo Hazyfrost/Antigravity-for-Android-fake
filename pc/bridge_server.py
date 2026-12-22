@@ -2,13 +2,15 @@
 """Local PC bridge for Antigravity Remote (stdlib only except optional FCM script).
 
 Endpoints (all require X-Bridge-Token when a token is configured, including /health;
-/health, /fcm/register, /status, /pair/create added in v1.2; /pair/exchange is the
-only unauthenticated endpoint and requires a short-lived one-time pair code):
+/health, /fcm/register, /status, /pair/create added in v1.2; /fcm/client-config added in
+v1.3; /pair/exchange is the only unauthenticated endpoint and requires a short-lived
+one-time pair code):
   GET  /health
   GET  /presence
   GET  /context?conversationId=<uuid>&modelName=<name>
   GET  /conversation/recent?conversationId=<uuid>&limit=30
   GET  /status
+  GET  /fcm/client-config      sanitized public Firebase client config (never private keys)
   POST /notify                 {title, body, using_pc?, deep_link?, session_id?, event_type?}
   POST /fcm/register           {token, device_id?, device_name?, app_version?}
   POST /pair/exchange          {pair_code, device_id?, device_name?}
@@ -26,6 +28,8 @@ Security model:
   - Only http/https bridge clients with the token are accepted; no token is hardcoded.
   - Terminal input is not written to the audit log; only action metadata is logged.
   - --no-terminal disables all terminal endpoints (global switch).
+  - /fcm/client-config only serves validated public client fields for a paired phone;
+    the service-account private key is never returned or logged by the bridge.
 """
 
 from __future__ import annotations
@@ -57,7 +61,7 @@ MAX_OUTPUT_CHARS = 200_000
 MAX_CONTEXT_CACHE = 100
 MAX_TERMINAL_SESSIONS_DEFAULT = 4
 TERMINAL_IDLE_TIMEOUT_DEFAULT = 1800.0
-VERSION = "1.2.0"
+VERSION = "1.3.0"
 PROTOCOL_VERSION = 2
 SERVER_STARTED_AT = time.time()
 MAX_SSE_STREAMS = 4
@@ -69,6 +73,12 @@ KEEPALIVE_FRESH_SECONDS = max(5.0, float(os.environ.get("BRIDGE_KEEPALIVE_FRESH_
 MAX_RECENT_MESSAGES = 50
 MAX_RECENT_MESSAGE_CHARS = 2000
 MAX_RECENT_RESPONSE_BYTES = 200 * 1024
+FCM_CLIENT_CONFIG_MAX_BYTES = 64 * 1024
+FCM_PROJECT_ID_RE = re.compile(r"[a-z][a-z0-9-]{4,28}[a-z0-9]")
+FCM_APP_ID_RE = re.compile(r"[A-Za-z0-9:_-]{8,256}")
+FCM_SENDER_ID_RE = re.compile(r"[0-9]{6,20}")
+FCM_API_KEY_RE = re.compile(r"[A-Za-z0-9_-]{20,256}")
+FCM_BUCKET_RE = re.compile(r"[a-z0-9][a-z0-9._-]{2,127}")
 
 # ---- Globals configured in main() ------------------------------------------
 
@@ -714,6 +724,88 @@ def _fcm_health_info() -> tuple[bool, str]:
         return False, ""
 
 
+def _fcm_placeholder(value: str) -> bool:
+    upper = value.upper()
+    return (
+        upper.startswith("YOUR_")
+        or "REPLACE_ME" in upper
+        or "PLACEHOLDER" in upper
+        or upper == "TODO"
+        or upper.startswith("TODO_")
+    )
+
+
+def _pick_fcm_value(raw: dict, pattern: re.Pattern[str], *keys: str) -> str:
+    for key in keys:
+        value = raw.get(key)
+        if not isinstance(value, str):
+            continue
+        text = value.strip()
+        if not text or _fcm_placeholder(text):
+            continue
+        if pattern.fullmatch(text):
+            return text
+    return ""
+
+
+def _sanitize_fcm_client_config(raw: object) -> dict | None:
+    if not isinstance(raw, dict):
+        return None
+    project_id = _pick_fcm_value(raw, FCM_PROJECT_ID_RE, "project_id", "projectId")
+    app_id = _pick_fcm_value(
+        raw, FCM_APP_ID_RE, "mobilesdk_app_id", "application_id", "app_id"
+    )
+    sender_id = _pick_fcm_value(
+        raw,
+        FCM_SENDER_ID_RE,
+        "gcm_defaultSenderId",
+        "gcmSenderId",
+        "sender_id",
+        "project_number",
+    )
+    api_key = _pick_fcm_value(raw, FCM_API_KEY_RE, "api_key", "apiKey", "current_key")
+    if not (project_id and app_id and sender_id and api_key):
+        return None
+    clean = {
+        "project_id": project_id,
+        "mobilesdk_app_id": app_id,
+        "gcm_defaultSenderId": sender_id,
+        "api_key": api_key,
+    }
+    bucket = _pick_fcm_value(raw, FCM_BUCKET_RE, "storage_bucket", "storageBucket")
+    if bucket:
+        clean["storage_bucket"] = bucket
+    return clean
+
+
+def _fcm_client_config_candidates() -> list[Path]:
+    candidates: list[Path] = []
+    override = os.environ.get("FCM_CLIENT_CONFIG", "").strip()
+    if override:
+        candidates.append(Path(override).expanduser())
+    candidates.append(_config_dir() / "fcm-client-config.json")
+    candidates.append(SCRIPT_DIR.parent / "app" / "src" / "main" / "assets" / "fcm-config.json")
+    return candidates
+
+
+def _load_fcm_client_config() -> dict | None:
+    for path in _fcm_client_config_candidates():
+        try:
+            if not path.is_file() or path.stat().st_size > FCM_CLIENT_CONFIG_MAX_BYTES:
+                continue
+            raw = json.loads(path.read_text(encoding="utf-8-sig"))
+        except Exception:
+            continue
+        clean = _sanitize_fcm_client_config(raw)
+        if clean is not None:
+            return clean
+    return None
+
+
+def _fcm_client_config_available() -> bool:
+    return _load_fcm_client_config() is not None
+
+
 def _sse_count() -> int:
     with _sse_lock:
         return _sse_active
@@ -753,6 +845,7 @@ def _health_payload() -> dict:
         "active_sse_streams": _sse_count(),
         "fcm_configured": fcm_configured,
         "fcm_token_suffix": fcm_token_suffix,
+        "fcm_client_config_available": _fcm_client_config_available(),
         "pair_supported": True,
         "time": round(time.time(), 3),
         "uptime_sec": round(max(0.0, time.time() - SERVER_STARTED_AT), 1),
@@ -1174,6 +1267,14 @@ class BridgeHandler(BaseHTTPRequestHandler):
 
             if path == "/fcm/register" and method == "POST":
                 self._handle_fcm_register(peer)
+                return
+
+            if path == "/fcm/client-config" and method == "GET":
+                config = _load_fcm_client_config()
+                self._send_json(
+                    200,
+                    {"ok": True, "configured": config is not None, "config": config},
+                )
                 return
 
             if path == "/pair/create" and method == "POST":

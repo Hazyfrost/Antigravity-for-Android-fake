@@ -124,3 +124,7 @@ pc/fcm_push.py
 pc/keep_remote_alive.ps1
 pc/make_fcm_config.py
 pc/presence.py
+pc/setup_firebase.cmd
+pc/setup_firebase.py
+templates/fcm-config.template.json
+templates/fcm-service-account.template.json

@@ -19,14 +19,17 @@ class AntigravityApp : Application() {
         KeepAliveService.ensureNotificationChannel(this)
         AlertNotificationManager.ensureChannels(this)
 
-        // Runtime-only FCM init: does nothing when assets/fcm-config.json is absent.
+        // Runtime-only FCM init: asset, then cached bridge config, then authenticated bridge fetch.
         val fcmReady = FcmConfig.initIfConfigured(this)
         if (fcmReady) {
             FcmConfig.requestToken(this) { token ->
                 if (!token.isNullOrEmpty()) {
                     Log.i(TAG, "FCM token ready (${token.length} chars)")
+                    FcmConfig.syncTokenIfBridgeConfigured(this, token)
                 }
             }
+        } else {
+            FcmConfig.ensureFromBridgeIfNeeded(this)
         }
 
         // Warm DNS cache while the process starts (best-effort, background daemon thread).

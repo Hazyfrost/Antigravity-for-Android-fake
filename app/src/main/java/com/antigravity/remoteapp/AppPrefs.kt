@@ -82,6 +82,8 @@ object AppPrefs {
         val encrypted = SecretStore.encrypt(trimmed)
         if (encrypted != null) {
             editor.putString(KEY_BRIDGE_TOKEN_ENC, encrypted).remove(KEY_BRIDGE_TOKEN).apply()
+            // Pairing/rotating a bridge token is a good moment to pull the public FCM config.
+            FcmConfig.ensureFromBridgeIfNeeded(context.applicationContext, force = true)
         } else {
             Log.w(TAG, "Keystore encrypt failed; token not persisted")
         }

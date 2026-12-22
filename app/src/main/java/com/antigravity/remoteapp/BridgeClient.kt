@@ -230,6 +230,11 @@ object BridgeClient {
         return execute(context, "POST", "/fcm/register", emptyMap(), body, READ_TIMEOUT_MS)
     }
 
+    /** Fetches the sanitized public Firebase client config from the authenticated PC bridge. */
+    fun fetchFcmClientConfig(context: Context): JSONObject {
+        return execute(context, "GET", "/fcm/client-config", emptyMap(), null, READ_TIMEOUT_MS)
+    }
+
     fun fetchPcStatus(context: Context): JSONObject {
         return execute(context, "GET", "/status", emptyMap(), null, 3500)
     }

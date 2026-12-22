@@ -50,6 +50,9 @@
 - **Cloudflare Tunnel 自动集成**（`pc/bridge_autostart.py`）
   - 监听 Antigravity 进程，自动拉起 Bridge 与 `cloudflared`；退出时自动停止。
   - 支持临时 Quick Tunnel（`https://*.trycloudflare.com`）与命名永久隧道；自动解析并保存隧道 URL，并通过 FCM 推送给已配对手机。
+- **一键自助 Firebase 配置**（`pc/setup_firebase.py` / `pc/setup_firebase.cmd`）
+  - 为每位使用者在自己的 Google 账号下创建专属 Firebase 项目与 Android 应用，生成脱敏客户端配置和最小权限 FCM 发送服务账号。
+  - 使用隔离的本地 `gcloud` 配置目录；缺少 `gcloud` 时 Windows 可选择下载官方便携版到本地应用数据目录，凭据不进入仓库。
 - **自建 FCM 推送**（`pc/fcm_push.py`）
   - 使用 Firebase HTTP v1 API 与本地服务账号发送 data-only 高优先级消息；不使用共享 Topic，按设备 Token 单播。
   - `pc/presence.py` 判断电脑是否在使用中，动态选择响铃或静默通知渠道。
@@ -122,7 +125,8 @@
   - `SecretStore` 使用 Android Keystore 加密存储桥接 Token；旧明文自动迁移并清理。
   - 仅允许 HTTPS，或私有网段/回环/CGNAT/Tailscale 的 HTTP；公网 IP 明文会被拒绝。
 - **FCM 接收与隧道切换**
-  - 应用运行时从 `assets/fcm-config.json` 初始化 Firebase（无 Gradle 插件、无硬编码密钥）。
+  - 应用按 `assets/fcm-config.json` → 应用私有缓存 → 已配对 PC Bridge 的认证接口 `GET /fcm/client-config` 顺序初始化 Firebase（无 Gradle 插件、无硬编码密钥）。
+  - Bridge 返回的配置仅包含公开客户端字段，经格式校验后缓存到应用私有存储；服务账号私钥永不下发到手机。
   - `FcmConfig` 获取设备 Token 并通过 `POST /fcm/register` 上报；`PushService` 接收 data-only 消息。
   - 收到 `event_type=bridge_url_update` 时校验新 URL 并自动更新本机桥接地址，实现 Cloudflare 临时隧道域名变化后的免手动切换。
 
@@ -166,6 +170,7 @@ python pc\bridge_autostart.py --no-tunnel       # 只开局域网 Bridge，不�
 | `POST` | `/pair/exchange` | 免认证交换配对码，返回一次性 Token |
 | `POST` | `/pair/rotate` | 轮换配对码 / 二维码 |
 | `POST` | `/fcm/register` | 注册/更新设备 FCM Token（最多 8 台） |
+| `GET` | `/fcm/client-config` | 认证后返回脱敏公开 Firebase 客户端配置（不含服务账号私钥） |
 | `GET` | `/context?conversationId=&modelName=` | 按会话估算上下文占用与模型上限 |
 | `GET` | `/conversation/recent?conversationId=&limit=30` | 读取最近会话摘要（冷启快照回退） |
 | `GET` | `/presence` | 电脑是否在使用中及判定原因 |
@@ -180,13 +185,19 @@ python pc\bridge_autostart.py --no-tunnel       # 只开局域网 Bridge，不�
 
 ### 2.4 FCM 推送实现
 
-1. 在 Firebase 控制台创建 Android 应用并下载 `google-services.json`；不要把该文件提交到仓库。
-2. 运行 `python pc/make_fcm_config.py <google-services.json 路径>`，在本地生成 `app/src/main/assets/fcm-config.json`（仅本地保存，不要提交），再重新构建 APK。
-3. 将 Firebase 服务账号 JSON 放到 `pc/fcm-service-account.json`（或设置 `FCM_SERVICE_ACCOUNT`），用于 `pc/fcm_push.py` 调用 HTTP v1 API。
-4. 手机端首次连接后通过 `POST /fcm/register` 上报 Token；PC 端保存在配置目录的 `fcm_devices.json` 中。
-5. 发送推送示例：
+推荐使用一键脚本为每位使用者创建独立的 Firebase 项目（互不复用，仓库不包含任何真实凭据）：
+
+1. 在 Windows 双击 `pc\setup_firebase.cmd`，或运行 `python pc\setup_firebase.py`。脚本会用隔离的本地 `gcloud` 配置登录 Google、创建专属项目（也可用 `--project-id` 复用已有项目）、启用 Firebase/FCM API、注册 Android 应用 `com.antigravity.remoteapp`；缺少 `gcloud` 时 Windows 可选择下载官方便携版到本地应用数据目录。
+2. 脚本将脱敏客户端配置写入本地 `app/src/main/assets/fcm-config.json` 和运行配置目录的 `fcm-client-config.json`；创建仅具 `roles/firebasecloudmessaging.admin` 权限的服务账号，并把私钥保存到 `pc/fcm-service-account.json`（仅本地保存，不提交、不随 APK 分发）。
+3. 重启 PC Bridge（`python pc\bridge_autostart.py`）。配对仍使用原有二维码/配对码流程。
+4. 手机与 Bridge 配对后，应用通过已认证的 `GET /fcm/client-config` 自动拉取公开客户端配置、初始化 Firebase，并通过 `POST /fcm/register` 上报 Token；PC 端保存在配置目录的 `fcm_devices.json` 中。无需为每台手机重新构建 APK。
+5. 服务账号仅由 PC 端 `pc/fcm_push.py` 使用（需 `python -m pip install google-auth`）；可用 `FCM_SERVICE_ACCOUNT` 或 `FCM_CLIENT_CONFIG` 覆盖默认路径。`--dry-run` 只打印计划，不联网、不改文件。
+6. 如需手动配置，仍可在 Firebase 控制台创建 Android 应用并下载 `google-services.json`，运行 `python pc/make_fcm_config.py <google-services.json 路径>` 生成本地 `app/src/main/assets/fcm-config.json`，并把服务账号 JSON 放到 `pc/fcm-service-account.json`。
+7. 发送推送示例：
 
 ```powershell
+python pc\setup_firebase.py --dry-run
+python pc\setup_firebase.py
 python pc\fcm_push.py --title "构建完成" --body "任务已结束" --deep-link "https://antigravity.google.com/c/<uuid>"
 python pc\fcm_push.py --title "状态" --body "电脑正在使用" --using-pc auto
 ```
@@ -239,7 +250,12 @@ python pc\fcm_push.py --title "状态" --body "电脑正在使用" --using-pc au
 │   ├── fcm_push.py                     # FCM HTTP v1 推送脚本
 │   ├── presence.py                     # 电脑使用状态检测
 │   ├── make_fcm_config.py              # google-services.json -> fcm-config.json
+│   ├── setup_firebase.py               # 一键创建专属 Firebase 项目与本地配置
+│   ├── setup_firebase.cmd              # Windows 双击启动脚本
 │   └── keep_remote_alive.ps1           # 宿主机保活检查/恢复脚本
+├── templates/
+│   ├── fcm-config.template.json        # 脱敏客户端配置模板（占位符）
+│   └── fcm-service-account.template.json # 服务账号 JSON 结构模板（占位符）
 ├── gradle/wrapper/ / gradlew / gradlew.bat / settings.gradle.kts / build.gradle.kts
 ├── .gitattributes
 ├── release-whitelist.txt               # 发布文件白名单（不含密钥/临时/个人数据）
@@ -254,8 +270,9 @@ python pc\fcm_push.py --title "状态" --body "电脑正在使用" --using-pc au
 - JDK 17
 - Android SDK Platform 35 / Build-Tools
 - Gradle Wrapper 8.9（随工程提供）
-- Python 3.10+（运行 PC Bridge / FCM 脚本）
+- Python 3.10+（运行 PC Bridge / FCM 脚本；发送 FCM 推送需安装 `google-auth`）
 - Windows 宿主机（用于 Antigravity Remote Control 与可选的本地模型代理）
+- Google Cloud CLI（可选，一键 Firebase 配置脚本使用；Windows 缺少时可自动下载便携版到本地应用数据目录）
 - `cloudflared`（可选，启用公网隧道时需要）
 
 ### 4.1 构建 Android APK
@@ -298,6 +315,8 @@ python pc\bridge_autostart.py --install-startup
 python pc\bridge_autostart.py --status
 ```
 
+首次配置 FCM 时，先按第 2.4 节运行 `pc\setup_firebase.cmd`（或 `python pc\setup_firebase.py`），再启动 Bridge。
+
 手机端打开悬浮胶囊 →「PC 桥接与推送设置」→ 填入 `https://<trycloudflare-url>` 与对应 Token，或使用「扫码配对 PC 桥接」扫描一次性配对二维码。若使用永久命名隧道，可将固定域名写入 `pc/bridge-public-url.txt` 并配置 `CLOUDFLARE_TUNNEL_TOKEN` 或 `pc/cloudflared-token.txt`。
 
 ### 4.5 本地代理与模型链路
@@ -313,6 +332,7 @@ python pc\bridge_autostart.py --status
 - 不要把桥接服务直接暴露在公网明文 HTTP；公网访问请使用 Cloudflare Tunnel HTTPS 或带 TLS 的反向代理。
 - 桥接 Token 应使用长随机值；泄露后立即轮换并重新配对。
 - FCM 不使用共享 Topic，避免任意人订阅接收推送；设备必须通过一次性配对二维码加入。
+- 每位使用者运行一键脚本创建自己的 Firebase 项目；APK 与仓库不包含任何真实 Firebase 凭据。PC Bridge 仅向已认证设备返回脱敏公开客户端配置，服务账号私钥不离开 PC 本地，也不会写入日志。
 - 主 WebView 不渲染任何页面像素，并阻断图片/音视频/字体资源；唯一可见 WebView 是用于 Google 登录的 OAuth 弹窗。
 - 远程终端具备生物识别门禁与 60 秒一次性令牌；PC 端可加 `--no-terminal` 关闭终端能力。
 
@@ -323,5 +343,5 @@ python pc\bridge_autostart.py --status
 - 主 WebView 已改为无头引擎，不再输出像素；原依赖 WebView 渲染的会话卡片界面需由原生聊天界面逐步承接，目前原生壳层主要承载 Conversations / Profile / Settings / Notifications / 终端 / 诊断 / 悬浮菜单等页面。
 - OAuth 子 WebView 为完成 Google 登录必须保持可见，这是唯一保留渲染的 WebView。
 - PC 终端通过子进程管道实现，`Ctrl+C` 通过终止并重建当前 shell 会话来模拟，无法完全等价于真实 ConPTY 中断。
-- Firebase 配置、服务账号和设备 Token 不随仓库分发，需要按第 2.4 节在本地自行生成。
+- 仓库不包含任何真实 Firebase 凭据；每位使用者需按第 2.4 节用一键脚本创建自己的 Firebase 项目、客户端配置与服务账号。
 - 真机长期后台保活、不同厂商电池策略、真实扫码配对与长时间终端切网仍需按设备环境自行验证。
