@@ -1,5 +1,7 @@
 # Antigravity Remote App（Android 无头 WebView 远程控制壳）
 
+**简体中文** | [English](README.en.md)
+
 一个面向 `https://antigravity.google.com`（Antigravity Remote Control）的 Android 原生外壳 + Windows 宿主机桥接工具集。它不是修改官方前端，也不是调用未公开接口，而是把**官方页面作为无头 WebView 引擎**运行，同时用原生外壳、Cloudflare Tunnel、自建 FCM 推送、PC Bridge 和远程终端把手机连接到本地模型代理与 Windows 宿主环境。
 
 > 本项目为非官方实验性工具，与 Google / Antigravity 官方无关联。请仅在自有账号和自有设备上使用，并遵守相关服务条款。
@@ -239,7 +241,8 @@ python pc\fcm_push.py --title "状态" --body "电脑正在使用" --using-pc au
 ├── gradle/wrapper/ / gradlew / gradlew.bat / settings.gradle.kts / build.gradle.kts
 ├── .gitattributes
 ├── release-whitelist.txt               # 发布文件白名单（不含密钥/临时/个人数据）
-└── README.md
+├── README.md
+└── README.en.md
 ```
 
 ---
