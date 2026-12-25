@@ -97,6 +97,8 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val TAG = "MainActivity"
+        private val INSTANCE_ID = Regex("[A-Za-z0-9_-]{8,96}")
+        private val INSTANCE_ROUTE = Regex("/r/([A-Za-z0-9_-]{8,96})")
         private const val PATCH_STYLE_ID = "ag_mobile_patch_style"
         private const val MAX_ATTACH_FILES = 8
         private const val MAX_ATTACH_BYTES = 3 * 1024 * 1024
@@ -840,6 +842,9 @@ class MainActivity : AppCompatActivity() {
         AndroidBridge.webDialogListener = { raw ->
             if (::webDialogController.isInitialized) webDialogController.showFromJson(raw)
         }
+        AndroidBridge.instancesListener = { raw -> applyRemoteInstances(raw) }
+        AndroidBridge.domDumpListener = { data, fromSubFrame -> saveDomDump(data, fromSubFrame) }
+        conversationsView.onInstanceSelected = { id -> switchToInstance(id) }
         AndroidBridge.webDialogClosedListener = { raw ->
             if (::webDialogController.isInitialized) webDialogController.onWebDialogClosed(raw)
         }
@@ -1471,6 +1476,8 @@ class MainActivity : AppCompatActivity() {
         AndroidBridge.locationPopupListener = null
         AndroidBridge.webDialogListener = null
         AndroidBridge.webDialogClosedListener = null
+        AndroidBridge.instancesListener = null
+        AndroidBridge.domDumpListener = null
         if (::webDialogController.isInitialized) webDialogController.release()
         AndroidBridge.webModelsListener = null
         AndroidBridge.webActionAckListener = null
@@ -3331,6 +3338,7 @@ class MainActivity : AppCompatActivity() {
         if (view == null) return
         injectPatchCss(view)
         evaluateAssetJs(view, "keepalive_inject.js")
+        evaluateAssetJs(view, "instances_tap.js")
         evaluateAssetJs(view, "snapshot_extract.js")
         evaluateAssetJs(view, "shell_ui.js")
         evaluateAssetJs(view, "web_dialog_bridge.js")
@@ -4515,9 +4523,79 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openDataStorageSubpage() {
-        val view = dataStorageView ?: DataStorageSettingsView(this).also { dataStorageView = it }
+        val view = dataStorageView ?: DataStorageSettingsView(this).also {
+            dataStorageView = it
+            it.onDomDumpRequested = { requestDomDump() }
+        }
         view.refreshAll()
         pushSubpage(view)
+    }
+
+    // ---- Computer switching (official ListInstances via instances_tap.js) ----
+
+    private fun currentInstanceIdFromUrl(): String {
+        val url = WebViewHolder.currentUrl().ifBlank { WebViewHolder.lastOfficialUrl }
+        return INSTANCE_ROUTE.find(url)?.groupValues?.getOrNull(1).orEmpty()
+    }
+
+    private fun applyRemoteInstances(raw: String) {
+        val list = try {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.optString("id").trim()
+                if (!INSTANCE_ID.matches(id)) return@mapNotNull null
+                // status 1 = online on 2.43.1 (observed); anything else shown as offline.
+                ConversationsView.RemoteInstance(id, o.optString("name").trim(), o.optInt("status", -1) == 1)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "instances parse failed", e)
+            return
+        }
+        conversationsView.setInstances(list, currentInstanceIdFromUrl())
+    }
+
+    private fun switchToInstance(id: String) {
+        if (!INSTANCE_ID.matches(id)) return
+        val url = "https://antigravity.google.com/r/$id"
+        // Do not let the conversation guard restore a page of the previous computer.
+        lastAllowedConversationUrl = ""
+        pendingOpenConversationUrl = null
+        conversationsView.setInstances(emptyList(), id)
+        WebViewHolder.loadUrl(url)
+    }
+
+    // ---- Debug: DOM export ----
+
+    private fun requestDomDump() {
+        val wv = WebViewHolder.get()
+        if (wv == null || !WebViewHolder.isOfficialPage()) {
+            Toast.makeText(this, R.string.dom_dump_failed, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val reason = JSONObject.quote("manual:" + currentMode.name.lowercase())
+        wv.evaluateJavascript("(function(){try{return window.__agDomDump?window.__agDomDump($reason):-1;}catch(e){return -1;}})()") { result ->
+            if (result == null || result.trim() == "-1" || result.trim() == "null") {
+                Toast.makeText(this, R.string.dom_dump_failed, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
+    private fun saveDomDump(data: String, fromSubFrame: Boolean) {
+        val app = applicationContext
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+        val name = "ag-dom-$stamp-${if (fromSubFrame) "app" else "outer"}.json"
+        Thread({
+            val entry = FileDownloadManager.saveToPublicDownloads(app, name, "application/json", data.toByteArray(Charsets.UTF_8))
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (entry != null) {
+                    Toast.makeText(this, getString(R.string.dom_dump_saved, entry.relativePath + entry.displayName), Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this, R.string.dom_dump_failed, Toast.LENGTH_SHORT).show()
+                }
+            }
+        }, "dom-dump-save").start()
     }
 
     private fun openOfficialSettingsSection(section: String) {

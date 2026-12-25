@@ -696,7 +696,11 @@ html[data-ag-tab="conversation"] [data-testid="jetbox-service-announcement-banne
 /* v2.43.1: keep Plugins footers clear of navBar */
 html[data-ag-tab="plugins"] [data-testid="plugin-detail-footer"],
 html[data-ag-tab="plugins"] [data-testid="marketplace-footer"] {
-  padding-bottom: 84px !important;
+  padding-bottom: 140px !important;
+}
+/* Lengthen the Plugins page bottom so the last text scrolls clear of the native nav bar. */
+html[data-ag-tab="plugins"] main {
+  padding-bottom: 140px !important;
 }
 
 /* v2.43.1: hide seasonal overlay */

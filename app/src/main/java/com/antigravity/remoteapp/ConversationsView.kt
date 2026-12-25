@@ -73,6 +73,18 @@ class ConversationsView(context: Context) : FrameLayout(context) {
     var onPullAuraChanged: ((Float, Float) -> Unit)? = null
     var onProfileClick: (() -> Unit)? = null
     var onAvatarPreload: (() -> Unit)? = null
+    /** User picked another computer (official instance id) from the pill menu. */
+    var onInstanceSelected: ((String) -> Unit)? = null
+
+    data class RemoteInstance(val id: String, val name: String, val online: Boolean)
+    private var remoteInstances: List<RemoteInstance> = emptyList()
+    private var currentInstanceId: String = ""
+
+    /** Computers from the official ListInstances poll; [current] = instance id in the page URL. */
+    fun setInstances(list: List<RemoteInstance>, current: String) {
+        remoteInstances = list
+        currentInstanceId = current
+    }
 
     private val topHeaderRow = LinearLayout(context)
     private val deviceFilterPill = LinearLayout(context)
@@ -621,6 +633,46 @@ class ConversationsView(context: Context) : FrameLayout(context) {
             isOutsideTouchable = true
             setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
             elevation = context.shellDp(8).toFloat()
+        }
+        if (remoteInstances.isNotEmpty()) {
+            container.addView(TextView(context).apply {
+                text = context.getString(R.string.instance_switch_header)
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = ShellFonts.medium(context)
+                setTextColor(palette.textSecondary)
+                setPadding(context.shellDp(16), context.shellDp(8), context.shellDp(16), context.shellDp(4))
+            })
+            for (inst in remoteInstances) {
+                val isCurrent = inst.id == currentInstanceId
+                val row = TextView(context).apply {
+                    text = (if (inst.online) "\u25CF  " else "\u25CB  ") + inst.name.ifBlank { inst.id.take(8) }
+                    setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
+                    typeface = if (isCurrent) ShellFonts.medium(context) else ShellFonts.regular(context)
+                    setTextColor(if (isCurrent) palette.accent else palette.text)
+                    setPadding(context.shellDp(16), context.shellDp(12), context.shellDp(16), context.shellDp(12))
+                    maxLines = 1
+                    ellipsize = android.text.TextUtils.TruncateAt.END
+                    gravity = Gravity.CENTER_VERTICAL
+                    isClickable = true
+                    background = shellRippleBg(Color.TRANSPARENT, context.shellDp(12).toFloat(), palette.ripple)
+                    setOnClickListener {
+                        popup.dismiss()
+                        if (!isCurrent) onInstanceSelected?.invoke(inst.id)
+                    }
+                }
+                container.addView(row, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, context.shellDp(46)))
+            }
+            container.addView(View(context).apply { setBackgroundColor(palette.divider) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.shellDp(1).coerceAtLeast(1)).apply {
+                    topMargin = context.shellDp(4); bottomMargin = context.shellDp(4)
+                })
+            container.addView(TextView(context).apply {
+                text = context.getString(R.string.instance_filter_header)
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+                typeface = ShellFonts.medium(context)
+                setTextColor(palette.textSecondary)
+                setPadding(context.shellDp(16), context.shellDp(8), context.shellDp(16), context.shellDp(4))
+            })
         }
         for (i in labels.indices) {
             val selected = keys[i] == selectedDeviceKey

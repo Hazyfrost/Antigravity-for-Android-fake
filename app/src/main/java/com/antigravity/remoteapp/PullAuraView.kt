@@ -32,7 +32,8 @@ internal class PullAuraView(context: Context) : View(context) {
     private var lastTickMs = 0L
     private var flowAnim: ValueAnimator? = null
     private val density = resources.displayMetrics.density
-    private val renderer = VerticalAuraRenderer()
+    // Conversations pull-to-refresh: top boundary is a downward-dipping arc.
+    private val renderer = VerticalAuraRenderer().apply { arcDepth = 0.32f }
 
     init {
         isClickable = false

@@ -41,9 +41,10 @@ class ComposerTokenSpan(val kind: String, val value: String, val label: String) 
         val w = paint.measureText(label).toInt() + pad * 2
         val inset = (((bottom - top) - paint.textSize * 1.3f) / 2f).coerceAtLeast(0f)
         val radius = paint.textSize * 0.45f
-        paint.color = if (kind == "command") 0xFF1F2937.toInt() else 0xFF2B2D31.toInt()
+        // Blue rounded chip (was dark): light blue fill + Google blue text for / commands and @ mentions.
+        paint.color = 0xFFD3E3FD.toInt()
         canvas.drawRoundRect(RectF(x, top + inset, x + w, bottom - inset), radius, radius, paint)
-        paint.color = 0xFFF2F2F7.toInt()
+        paint.color = 0xFF0B57D0.toInt()
         canvas.drawText(label, x + pad, y.toFloat(), paint)
         paint.color = origColor
         paint.typeface = origTypeface

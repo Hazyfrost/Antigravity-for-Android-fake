@@ -38,6 +38,10 @@ class DataStorageSettingsView(context: Context) : ShellSubPageView(context, "Dat
     private val clearDownloadsRow = ShellRowView(context, palette, R.drawable.ic_folder, "Clear downloaded files", "Manual one-click cleanup in public Downloads/Antigravity by time range", showChevron = true)
     private val deleteTextRow = ShellRowView(context, palette, R.drawable.ic_diagnostics, "Delete all text messages", "Manual only · clears local conversation text cache (never auto-deleted)", showChevron = true)
 
+    private val domDumpRow = ShellRowView(context, palette, R.drawable.ic_diagnostics, context.getString(R.string.dom_dump_title), "Saves the official page's element tree to Download/Antigravity for debugging", showChevron = true)
+    /** Debug: export the official page DOM (outer page + app iframe) to Downloads. */
+    var onDomDumpRequested: (() -> Unit)? = null
+
     private val noteView = TextView(context)
     private var lastSummary: LocalStorageManager.StorageSummary? = null
 
@@ -100,6 +104,10 @@ class DataStorageSettingsView(context: Context) : ShellSubPageView(context, "Dat
         manualCard.addView(clearDownloadsRow)
         addCardDivider(manualCard)
         manualCard.addView(deleteTextRow)
+
+        domDumpRow.setOnClickListener { onDomDumpRequested?.invoke() }
+        val debugCard = addCardSection("Debug")
+        debugCard.addView(domDumpRow)
 
         noteView.apply {
             text = "Only files downloaded by this app into Download/Antigravity can be cleaned up here; other apps' or personal files are never touched. " +

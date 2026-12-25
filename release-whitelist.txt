@@ -143,6 +143,8 @@ app/src/main/assets/meow3.html
 app/src/main/assets/preload/automations_ui.json
 app/src/main/assets/preload/plugins_ui.json
 app/src/main/assets/web_dialog_bridge.js
+app/src/main/assets/instances_tap.js
+app/src/main/assets/dom_dump.js
 app/src/main/java/com/antigravity/remoteapp/AvatarCrossfadeLayer.kt
 app/src/main/java/com/antigravity/remoteapp/ComposerSuggestionController.kt
 app/src/main/java/com/antigravity/remoteapp/ComposerTokenSpan.kt

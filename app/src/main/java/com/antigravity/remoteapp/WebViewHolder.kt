@@ -493,11 +493,16 @@ object WebViewHolder {
                 val shellJs = readAssetSafe(app, "shell_ui.js")
                 val ctxJs = readAssetSafe(app, "context_usage.js")
                 val guardJs = readAssetSafe(app, "headless_guard.js")
+                val instancesJs = readAssetSafe(app, "instances_tap.js")
+                val domDumpJs = readAssetSafe(app, "dom_dump.js")
                 val bootstrap = buildString {
                     append("(function(){\n")
                     append("  if (window.__agDocStartInstalled) return;\n")
                     append("  window.__agDocStartInstalled = true;\n")
                     append("  try{\n").append(guardJs).append("\n  }catch(e){}\n")
+                    // Patch XHR/fetch before the shell starts polling ListInstances.
+                    append("  try{\n").append(instancesJs).append("\n  }catch(e){}\n")
+                    append("  try{\n").append(domDumpJs).append("\n  }catch(e){}\n")
                     append("  var cssText = ").append(JSONObject.quote(css)).append(";\n")
                     append("  function injectCss(){\n")
                     append("    try{\n")
@@ -608,6 +613,19 @@ object WebViewHolder {
                         runOnMain {
                             if (isOfficialPage()) AndroidBridge.webConversationReadyListener?.invoke(data)
                         }
+                    }
+                }
+                "instances" -> {
+                    // Computer list read from the official ListInstances poll (main frame only).
+                    val data = obj.optString("data", "")
+                    if (isMainFrame && data.isNotBlank() && data.length <= 64_000) {
+                        runOnMain { if (isOfficialPage()) AndroidBridge.instancesListener?.invoke(data) }
+                    }
+                }
+                "domDump" -> {
+                    val data = obj.optString("data", "")
+                    if (data.isNotBlank() && data.length <= 3_000_000) {
+                        runOnMain { if (isOfficialPage()) AndroidBridge.domDumpListener?.invoke(data, !isMainFrame) }
                     }
                 }
                 "webDialog" -> {

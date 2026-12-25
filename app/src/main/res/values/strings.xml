@@ -223,6 +223,11 @@
     <string name="toast_fcm_sync_started">FCM token sync started</string>
     <string name="toast_notifications_not_available">Notification settings are not available right now</string>
     <string name="device_filter_all">All devices</string>
+    <string name="instance_switch_header">Switch computer</string>
+    <string name="instance_filter_header">Filter conversations</string>
+    <string name="dom_dump_title">Export page structure (debug)</string>
+    <string name="dom_dump_saved">Page structure exported: %1$s</string>
+    <string name="dom_dump_failed">Export failed: open the page first</string>
     <string name="device_filter_remote">Remote</string>
     <string name="cd_open_profile">Profile</string>
     <string name="cd_open_terminal">Terminal</string>

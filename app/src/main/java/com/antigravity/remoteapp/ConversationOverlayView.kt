@@ -381,6 +381,8 @@ class ConversationOverlayView(context: Context) : LinearLayout(context) {
         webLoadingGlow = LoadingGlowView(context).apply {
             layoutParams = FrameLayout.LayoutParams(dp(320f), dp(320f), Gravity.CENTER)
             translationY = dp(-36f).toFloat()
+            // Loading screen is icon + white mask only (blue glow removed per user request).
+            visibility = View.GONE
         }
         webLoadingIcon = ImageView(context).apply {
             setImageResource(R.drawable.ag_logo_gray)
@@ -1477,7 +1479,6 @@ class ConversationOverlayView(context: Context) : LinearLayout(context) {
 
     private fun startWebLoadingIdle() {
         webLoadingIdleAnimator?.cancel()
-        webLoadingGlow.startWave()
         val animator = ValueAnimator.ofFloat(0f, (Math.PI * 2.0).toFloat())
         animator.duration = 1800L
         animator.repeatCount = ValueAnimator.INFINITE

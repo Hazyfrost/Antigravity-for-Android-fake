@@ -283,6 +283,10 @@ class AndroidBridge(private val appContext: android.content.Context) {
         /** Invoked on main thread when web_dialog_bridge.js detects a web modal or ask-question card. */
         @Volatile
         var webDialogListener: ((String) -> Unit)? = null
+        /** Computer list JSON from instances_tap.js (official ListInstances poll). */
+        @Volatile var instancesListener: ((String) -> Unit)? = null
+        /** DOM dump JSON from dom_dump.js; second arg = came from a sub-frame (the app iframe). */
+        @Volatile var domDumpListener: ((String, Boolean) -> Unit)? = null
 
         /** Invoked on main thread when a mirrored web dialog closes in the DOM. */
         @Volatile

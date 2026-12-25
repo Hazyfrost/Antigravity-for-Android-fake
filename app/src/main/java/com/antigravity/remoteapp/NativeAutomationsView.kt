@@ -313,7 +313,8 @@ class NativeAutomationsView(context: Context) : FrameLayout(context) {
         listScroll = scroll
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(24), dp(20), dp(24), dp(32))
+            // Extra bottom room so the last row scrolls clear of the native nav bar.
+            setPadding(dp(24), dp(20), dp(24), dp(140))
         }
         scroll.addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(scroll, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -624,7 +625,7 @@ class NativeAutomationsView(context: Context) : FrameLayout(context) {
         formScroll = scroll
         val content = LinearLayout(context).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(dp(26), dp(20), dp(26), dp(36))
+            setPadding(dp(26), dp(20), dp(26), dp(140))
         }
         scroll.addView(content, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         addView(scroll, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
