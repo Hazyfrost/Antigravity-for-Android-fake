@@ -26,9 +26,9 @@
   var RELOAD_COOLDOWN_MS = 120000; // >= 120s JS-side cooldown for native reload
 
   // Detection patterns (English matched case-insensitively).
-  var BAD_TEXT_RE = /重试|重新连接|重新加载|重连|断开|离线|reconnect|retry|disconnected|offline|try again|reload/i;
+  var BAD_TEXT_RE = /重试|重新连接|重新加载|重连|断开|离线|\b(?:reconnect|retry|retrying|disconnected|offline|try again|reload|connection lost)\b/i;
   var BAD_ATTR_RE = /offline|disconnect|reconnect/i;
-  var CLICK_TEXT_RE = /重试|重新连接|重新加载|重连|reconnect|retry|disconnected|try again|reload/i;
+  var CLICK_TEXT_RE = /重试|重新连接|重新加载|重连|\b(?:reconnect|retry|disconnected|try again|reload)\b/i;
   var CLICKABLE_SELECTOR =
     'button, a, [role="button"], input[type="button"], input[type="submit"]';
 
@@ -93,12 +93,42 @@
 
   function isVisible(node) {
     try {
-      return !!(node.offsetWidth || node.offsetHeight || node.getClientRects().length);
+      if (!node || node.nodeType !== 1) { return false; }
+      var style = window.getComputedStyle ? window.getComputedStyle(node) : null;
+      if (style) {
+        if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') { return false; }
+        var op = parseFloat(style.opacity);
+        if (!isNaN(op) && op <= 0.01) { return false; }
+      }
+      var rect = node.getBoundingClientRect();
+      return !!(rect && rect.width > 0 && rect.height > 0);
     } catch (e) { return false; }
   }
 
-  // navigator.onLine===false, offline text on buttons/links/[role=alert],
-  // or offline-ish aria-label / data-testid anywhere in the DOM.
+  function isConversationContentNode(node) {
+    try {
+      return !!(node && node.closest && node.closest(
+        '[data-testid="conversation-list-sidebar"], [data-testid="conversation-row-sidebar"], ' +
+        '[data-testid="changed-file-row"], [data-testid="step-plan-item"], ' +
+        '[data-testid="conversation-view"], [data-testid="agent-input-box"], pre, code'
+      ));
+    } catch (e) { return false; }
+  }
+
+  function hasLiveConversationUi() {
+    try {
+      var nodes = document.querySelectorAll(
+        '[data-testid="agent-input-box"], [data-testid="conversation-view"]'
+      );
+      for (var i = 0; i < nodes.length; i++) {
+        if (isVisible(nodes[i])) { return true; }
+      }
+    } catch (e) { /* noop */ }
+    return false;
+  }
+
+  // navigator.onLine===false, offline text on visible buttons/links/[role=alert],
+  // or offline-ish aria-label / data-testid on visible controls.
   function detectBad() {
     var bad = false;
     try { if (navigator.onLine === false) { bad = true; } } catch (e) { /* noop */ }
@@ -106,16 +136,25 @@
     try {
       var nodes = document.querySelectorAll(CLICKABLE_SELECTOR + ', [role="alert"]');
       for (var i = 0; i < nodes.length; i++) {
-        var text = getText(nodes[i]);
-        if (text && BAD_TEXT_RE.test(text)) { bad = true; }
+        var node = nodes[i];
+        if (!isVisible(node) || isConversationContentNode(node)) { continue; }
+        var text = getText(node);
+        if (text && text.length <= 240 && BAD_TEXT_RE.test(text)) { bad = true; }
       }
     } catch (e) { /* noop */ }
 
     try {
       var attrs = document.querySelectorAll('[aria-label], [data-testid]');
       for (var j = 0; j < attrs.length; j++) {
-        if (BAD_ATTR_RE.test(getAttr(attrs[j], 'aria-label')) ||
-            BAD_ATTR_RE.test(getAttr(attrs[j], 'data-testid'))) { bad = true; }
+        var attrNode = attrs[j];
+        if (!isVisible(attrNode) || isConversationContentNode(attrNode)) { continue; }
+        var role = getAttr(attrNode, 'role');
+        var tag = (attrNode.tagName || '').toLowerCase();
+        if (tag !== 'button' && tag !== 'a' && role !== 'button' && role !== 'alert' && role !== 'status') {
+          continue;
+        }
+        if (BAD_ATTR_RE.test(getAttr(attrNode, 'aria-label')) ||
+            BAD_ATTR_RE.test(getAttr(attrNode, 'data-testid'))) { bad = true; }
       }
     } catch (e) { /* noop */ }
 
@@ -129,10 +168,11 @@
       for (var i = 0; i < nodes.length; i++) {
         var n = nodes[i];
         if (!isVisible(n)) { continue; }
+        if (isConversationContentNode(n)) { continue; }
         var text = getText(n);
         var label = getAttr(n, 'aria-label');
         var tid = getAttr(n, 'data-testid');
-        if ((text && CLICK_TEXT_RE.test(text)) ||
+        if ((text && text.length <= 120 && CLICK_TEXT_RE.test(text)) ||
             (label && BAD_ATTR_RE.test(label)) ||
             (tid && BAD_ATTR_RE.test(tid))) {
           return n;
@@ -144,6 +184,7 @@
 
   function requestNativeReload(now) {
     try {
+      if (hasLiveConversationUi()) { return; }
       if (now - lastReloadAt < RELOAD_COOLDOWN_MS) { return; }
       lastReloadAt = now;
       clickedLastRound = false;
@@ -156,6 +197,11 @@
   function watchdog() {
     try {
       if (document.hidden) { return; }
+      if (hasLiveConversationUi()) {
+        badChecks = 0;
+        clickedLastRound = false;
+        return;
+      }
       if (!detectBad()) {
         badChecks = 0;
         clickedLastRound = false;
@@ -222,7 +268,7 @@
               if (navigator.onLine === false) { return; }
               // Never full-page reload when an active conversation/composer is mounted:
               // let the SPA stream append new messages in-place without wiping the composer.
-              if (document.querySelector('[data-testid="agent-input-box"], [data-testid="conversation-view"]')) {
+              if (hasLiveConversationUi()) {
                 try { document.dispatchEvent(new Event('visibilitychange')); } catch (e) {}
                 try { window.dispatchEvent(new Event('online')); } catch (e) {}
                 return;
@@ -307,36 +353,10 @@
       if (!window.AndroidBridge || typeof window.AndroidBridge.updateTheme !== 'function') {
         return;
       }
-      var chosen = sampleBackgroundColor();
-      if (!chosen) {
-        var candidates = [document.body, document.documentElement];
-        for (var i = 0; i < candidates.length && !chosen; i++) {
-          var el = candidates[i];
-          if (!el) { continue; }
-          var c = parseColor(window.getComputedStyle(el).backgroundColor);
-          if (c && c.a > 0.2) { chosen = c; }
-        }
-      }
-      var prefersDark = false;
-      try {
-        prefersDark = !!(window.matchMedia &&
-          window.matchMedia('(prefers-color-scheme: dark)').matches);
-      } catch (e) { /* noop */ }
-
-      var dark;
-      var hex;
-      if (chosen) {
-        var lum = 0.2126 * chosen.r + 0.7152 * chosen.g + 0.0722 * chosen.b;
-        dark = lum < 128;
-        hex = '#' + toHex(chosen.r) + toHex(chosen.g) + toHex(chosen.b);
-      } else {
-        dark = prefersDark;
-        hex = dark ? '#121212' : '#ffffff';
-      }
-      var key = (dark ? '1' : '0') + hex;
+      var key = '0#ffffff';
       if (key !== lastThemeKey) {
         lastThemeKey = key;
-        window.AndroidBridge.updateTheme(dark, hex);
+        window.AndroidBridge.updateTheme(false, '#ffffff');
       }
     } catch (e) { /* noop */ }
   }
@@ -370,17 +390,6 @@
           attributes: true,
           attributeFilter: ['class', 'style', 'data-theme', 'data-color-scheme']
         });
-      }
-    } catch (e) { /* noop */ }
-    try {
-      if (window.matchMedia) {
-        var mq = window.matchMedia('(prefers-color-scheme: dark)');
-        var onChange = function () { reportTheme(false); };
-        if (mq && mq.addEventListener) {
-          mq.addEventListener('change', onChange);
-        } else if (mq && mq.addListener) {
-          mq.addListener(onChange);
-        }
       }
     } catch (e) { /* noop */ }
     // keep reference so linters do not flag the timer variable as unused

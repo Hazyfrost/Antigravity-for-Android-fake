@@ -1,0 +1,21 @@
+{
+  "tab": "plugins",
+  "title": "Plugins",
+  "subtitle": "Skills, tools, and extensions available to your Antigravity agents.",
+  "bundled": true,
+  "updatedAt": 0,
+  "items": [
+    {
+      "title": "Installed plugins",
+      "subtitle": "Enabled capabilities synced with your Antigravity account."
+    },
+    {
+      "title": "Skills",
+      "subtitle": "Reusable workflows your agent can invoke while working."
+    },
+    {
+      "title": "Customizations",
+      "subtitle": "Configure tools, MCP connections, and agent extensions."
+    }
+  ]
+}

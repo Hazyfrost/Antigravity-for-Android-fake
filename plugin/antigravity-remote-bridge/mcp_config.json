@@ -1,0 +1,1 @@
+{"mcpServers":{"remote-bridge":{"command":"python","args":["${PLUGIN_ROOT}/mcp/remote_bridge_mcp.py"],"tools":{"ag_remote_status":{},"ag_remote_start":{},"ag_remote_stop":{},"ag_remote_rotate_qr":{},"ag_remote_tunnel_url":{},"ag_remote_fcm_check":{}}}}}

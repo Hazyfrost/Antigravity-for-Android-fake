@@ -1,0 +1,22 @@
+{
+  "tab": "automations",
+  "title": "Automations",
+  "subtitle": "Schedule prompts and let Antigravity run them automatically on your connected computers.",
+  "bundled": true,
+  "updatedAt": 0,
+  "items": [
+    {
+      "title": "Scheduled runs",
+      "subtitle": "Create recurring or one-time tasks and let your agent run them without opening the app.",
+      "badge": "Ready"
+    },
+    {
+      "title": "All computers",
+      "subtitle": "Choose which Antigravity computer executes each automation."
+    },
+    {
+      "title": "Run history",
+      "subtitle": "Review previous runs, outputs, and completion status."
+    }
+  ]
+}

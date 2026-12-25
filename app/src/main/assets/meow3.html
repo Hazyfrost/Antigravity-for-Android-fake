@@ -1,0 +1,812 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no" />
+<title>Pixel Robo-Cat</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; width: 100%; height: 100%; overflow: hidden;
+    background: #FFFFFF;
+  }
+
+  .stage {
+    width: 100%; height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    background:
+      radial-gradient(120% 50% at 50% 106%, rgba(47, 128, 255, 0.16) 0%, rgba(135, 190, 255, 0.05) 45%, rgba(255, 255, 255, 0) 74%),
+      #FFFFFF;
+  }
+
+  #catSvg {
+    width: 280px; height: 280px;
+    touch-action: none;
+    user-select: none;
+    overflow: visible;
+    cursor: pointer;
+  }
+</style>
+</head>
+<body>
+<div class="stage">
+  <svg id="catSvg" viewBox="0 0 260 260" shape-rendering="crispEdges">
+    <ellipse id="shadow" cx="130" cy="214" rx="68" ry="8" fill="rgba(47, 128, 255, 0.13)" shape-rendering="auto"></ellipse>
+    <g id="bodyLayer"></g>
+    <g id="headPos">
+      <g id="headTilt"></g>
+      <g id="swatLayer"></g>
+    </g>
+    <g id="fxLayer"></g>
+  </svg>
+</div>
+
+<script>
+(function () {
+  var SVG_NS = 'http://www.w3.org/2000/svg';
+  var svg = document.getElementById('catSvg');
+  var bodyLayer = document.getElementById('bodyLayer');
+  var headPos = document.getElementById('headPos');
+  var headTilt = document.getElementById('headTilt');
+  var swatLayer = document.getElementById('swatLayer');
+  var fxLayer = document.getElementById('fxLayer');
+
+  // 极简配色：晴空蓝 + 纯白 + 炭黑（Z/H 为同色系浅蓝特效）
+  var PALETTE = {
+    '.': null,
+    'B': '#2F80FF',
+    'W': '#FFFFFF',
+    'K': '#18181B',
+    'Z': '#8CB8FF',
+    'H': '#5C9BFF'
+  };
+
+  var PX = 11;
+  var BASE_X = 36; // (260 - 17 * 11) / 2 ≈ 36.5
+  var BASE_Y = 54;
+  var SLEEP_DROP_Y = 4 * PX; // 低头 4 格，脸恰好枕在底部的脚上并遮住梯形身体
+
+  // 梯形坐姿身体（第 8~13 行；顶部多留 1 行藏在头后方，防止晃头时露缝）
+var BODY_MATRIX = [
+    '.....BBBBBBB.....',
+    '.....BBBBBBB.....',
+    '.....BBBBBBB....',
+    '....BBBBBBBBB....',
+    '....BBBBBBBBB...',
+    '....BBKKBKKBB...'
+  ];
+
+  // 拍爪攻击时由猫的左手（画面右侧黑色方块）出击：该手从身下抬起消失，对应黑块变蓝
+  var BODY_MATRIX_SWAT = BODY_MATRIX.map(function (row, i) {
+    if (i !== BODY_MATRIX.length - 1) return row;
+    var cols = row.split('');
+    if (cols[9] === 'K') cols[9] = 'B';
+    if (cols[10] === 'K') cols[10] = 'B';
+    return cols.join('');
+  });
+
+  // 头部各表情帧（17x9）
+  var HEAD_FRAMES = {
+    open: [
+      '...B.........B...',
+      '..BBB.......BBB..',
+      '..BWB.......BWB..',
+      '.BBBBBBBBBBBBBBB.',
+      '.BBBBBBBBBBBBBBB.',
+      '.BBBWBBBBBBBWBBB.',
+      '.BBBWBBBBBBBWBBB.',
+      '.BBBBBBBWBBBBBBB.',
+      '.BBBBBBBBBBBBBBB.'
+    ],
+    blink: [
+      '...B.........B...',
+      '..BBB.......BBB..',
+      '..BWB.......BWB..',
+      '.BBBBBBBBBBBBBBB.',
+      '.BBBBBBBBBBBBBBB.',
+      '.BBBBBBBBBBBBBBB.',
+      '.BBWWWBBBBBWWWBB.',
+      '.BBBBBBBWBBBBBBB.',
+      '.BBBBBBBBBBBBBBB.'
+    ],
+    // 手指放上去被压扁耳朵
+    pressed: [
+      '.................',
+      '..BB.........BB..',
+      '.BBWB.......BWBB.',
+      '.BBBBBBBBBBBBBBB.',
+      '.BBBBBBBBBBBBBBB.',
+      '.BBBWBBBBBBBWBBB.',
+      '.BBBWBBBBBBBWBBB.',
+      '.BBBBBBBWBBBBBBB.',
+      '.BBBBBBBBBBBBBBB.'
+    ],
+    // 滑动抚摸时：闭眼享受（无脸红、克制平静）
+    enjoy: [
+      '.................',
+      '..BB.........BB..',
+      '.BBWB.......BWBB.',
+      '.BBBBBBBBBBBBBBB.',
+      '.BBBBBBBBBBBBBBB.',
+      '.BBWBWBBBBBWBWBB.',
+      '.BBBWBBBBBBBWBBB.',
+      '.BBBBBBBWBBBBBBB.',
+      '.BBBBBBBBBBBBBBB.'
+    ],
+    // 小概率彩蛋：张嘴露尖牙准备咬
+    bite_open: [
+      '..B...........B..',
+      '.BBB.........BBB.',
+      '.BWB.........BWB.',
+      '.BBBBBBBBBBBBBBB.',
+      '.BBWBBBBBBBBBWBB.',
+      '.BBBWBBBBBBBWBBB.',
+      '.BBBBBWKKKWBBBBB.',
+      '.BBBBBKKKKKBBBBB.',
+      '.BBBBBBBBBBBBBBB.'
+    ],
+    // 小概率彩蛋：合嘴咬一口
+    bite_chomp: [
+      '..B...........B..',
+      '.BBB.........BBB.',
+      '.BWB.........BWB.',
+      '.BBBBBBBBBBBBBBB.',
+      '.BBWBBBBBBBBBWBB.',
+      '.BBBWBBBBBBBWBBB.',
+      '.BBBBBWKWKWBBBBB.',
+      '.BBBBBBBBBBBBBBB.',
+      '.BBBBBBBBBBBBBBB.'
+    ],
+    // 小概率彩蛋：飞机耳生气拍爪
+    swat: [
+      '..B...........B..',
+      '.BBB.........BBB.',
+      '.BWB.........BWB.',
+      '.BBBBBBBBBBBBBBB.',
+      '.BBWBBBBBBBBBWBB.',
+      '.BBBWBBBBBBBWBBB.',
+      '.BBBBBBBBBBBBBBB.',
+      '.BBBBBBWWWBBBBBB.',
+      '.BBBBBBBBBBBBBBB.'
+    ]
+  };
+
+  // 特效与拍打爪子矩阵
+  var SPRITES = {
+    heart: [
+      '.H.H.',
+      'HHHHH',
+      'HHHHH',
+      '.HHH.',
+      '..H..'
+    ],
+    z_big: [
+      'ZZZZZ',
+      '...Z.',
+      '..Z..',
+      '.Z...',
+      'ZZZZZ'
+    ],
+    z_small: [
+      'ZZZZ',
+      '..Z.',
+      '.Z..',
+      'ZZZZ'
+    ],
+    excl: [
+      'K',
+      'K',
+      'K',
+      '.',
+      'K'
+    ],
+    paw_swat: [
+      '.KKK.',
+      'KKKKK',
+      '.BBB.',
+      '.BBB.'
+    ],
+    swipe: [
+      '..K..K',
+      '.K..K.',
+      'K..K..'
+    ]
+  };
+
+  function buildMatrix(matrix, x, y, px) {
+    var g = document.createElementNS(SVG_NS, 'g');
+    for (var r = 0; r < matrix.length; r++) {
+      var row = matrix[r];
+      for (var c = 0; c < row.length; c++) {
+        var color = PALETTE[row[c]];
+        if (!color) continue;
+        var rect = document.createElementNS(SVG_NS, 'rect');
+        rect.setAttribute('x', x + c * px);
+        rect.setAttribute('y', y + r * px);
+        rect.setAttribute('width', px);
+        rect.setAttribute('height', px);
+        rect.setAttribute('fill', color);
+        g.appendChild(rect);
+      }
+    }
+    return g;
+  }
+
+  // 渲染静态梯形身体与小脚（拍爪时切换为左手抬起版本）
+  var bodyNormalNode = buildMatrix(BODY_MATRIX, BASE_X, BASE_Y + 8 * PX, PX);
+  var bodySwatNode = buildMatrix(BODY_MATRIX_SWAT, BASE_X, BASE_Y + 8 * PX, PX);
+  bodySwatNode.style.display = 'none';
+  bodyLayer.appendChild(bodyNormalNode);
+  bodyLayer.appendChild(bodySwatNode);
+
+  // 预缓存头部帧
+  var cachedHeads = {};
+  Object.keys(HEAD_FRAMES).forEach(function (k) {
+    cachedHeads[k] = buildMatrix(HEAD_FRAMES[k], BASE_X, BASE_Y, PX);
+  });
+
+  // 预建拍爪节点
+  var swatPawNode = buildMatrix(SPRITES.paw_swat, 0, 0, 8);
+  var swatSwipeNode = buildMatrix(SPRITES.swipe, 0, 0, 4);
+  swatPawNode.style.display = 'none';
+  swatSwipeNode.style.display = 'none';
+  swatLayer.appendChild(swatPawNode);
+  swatLayer.appendChild(swatSwipeNode);
+
+  var activeHeadKey = '';
+  function setHeadFrame(key) {
+    if (key === activeHeadKey) return;
+    activeHeadKey = key;
+    while (headTilt.firstChild) headTilt.removeChild(headTilt.firstChild);
+    headTilt.appendChild(cachedHeads[key]);
+  }
+
+  // ================= 原生桥接（AgPetBridge 唯一入口） =================
+  var nativePetting = false;
+  var lastBridgeXAt = 0;
+  function reportNativeX(clientX, force) {
+    var w = Math.max(window.innerWidth || 1, 1);
+    var xNorm = Math.max(0.04, Math.min(0.96, clientX / w));
+    var now = Date.now();
+    if (force || now - lastBridgeXAt > 70) {
+      lastBridgeXAt = now;
+      try {
+        if (window.AgPetBridge && window.AgPetBridge.setPetX) window.AgPetBridge.setPetX(xNorm);
+      } catch (e) {}
+    }
+  }
+  function syncNativePetting(activeNow) {
+    var next = !!activeNow;
+    if (nativePetting === next) return;
+    nativePetting = next;
+    try {
+      if (window.AgPetBridge && window.AgPetBridge.setPetting) window.AgPetBridge.setPetting(next);
+    } catch (e) {}
+  }
+  function notifyNativeReaction(type, hitIndex) {
+    syncNativePetting(false);
+    try {
+      if (window.AgPetBridge && window.AgPetBridge.triggerReaction) {
+        window.AgPetBridge.triggerReaction(type, hitIndex || 0);
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  // ================= 音效与震动 =================
+  var audioCtx = null;
+  function getAudio() {
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    if (!audioCtx) audioCtx = new AC();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    return audioCtx;
+  }
+
+  function playPurrPulse() {
+    try {
+      var ctx = getAudio();
+      if (!ctx) return;
+      var now = ctx.currentTime;
+      var dur = 0.52;
+
+      var osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(50, now);
+      osc.frequency.linearRampToValueAtTime(45, now + dur);
+
+      var lfo = ctx.createOscillator();
+      lfo.type = 'sine';
+      lfo.frequency.value = 23;
+
+      var lfoGain = ctx.createGain();
+      lfoGain.gain.value = 0.055;
+
+      var gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.001, now);
+      gain.gain.linearRampToValueAtTime(0.10, now + 0.08);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+
+      var filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 165;
+
+      lfo.connect(lfoGain);
+      lfoGain.connect(gain.gain);
+      osc.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(now);
+      lfo.start(now);
+      osc.stop(now + dur);
+      lfo.stop(now + dur);
+    } catch (e) {}
+  }
+
+  function playSnapSound(isBite, hitIndex) {
+    try {
+      var ctx = getAudio();
+      if (ctx) {
+        var now = ctx.currentTime;
+        var osc = ctx.createOscillator();
+        var gain = ctx.createGain();
+        osc.type = isBite ? 'square' : 'triangle';
+        osc.frequency.setValueAtTime(isBite ? 240 : 340, now);
+        osc.frequency.exponentialRampToValueAtTime(isBite ? 85 : 110, now + 0.11);
+        gain.gain.setValueAtTime(0.11, now);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        osc.stop(now + 0.13);
+      }
+    } catch (e) {}
+
+    var handled = notifyNativeReaction(isBite ? 'bite' : 'swat', hitIndex || 0);
+    if (!handled && navigator.vibrate) {
+      navigator.vibrate(isBite ? [65, 40, 95] : [55, 35, 75]);
+    }
+  }
+
+  // ================= 粒子系统 =================
+  var particles = [];
+  function spawnParticle(sprite, x, y, vx, vy, scale, decay) {
+    var el = buildMatrix(sprite, 0, 0, scale);
+    el.setAttribute('transform', 'translate(' + x + ',' + y + ')');
+    fxLayer.appendChild(el);
+    particles.push({ el: el, x: x, y: y, vx: vx, vy: vy, life: 1.0, decay: decay });
+  }
+
+  function spawnHeart(yBase) {
+    var x = 95 + Math.random() * 64;
+    var y = yBase + 26 + Math.random() * 14;
+    spawnParticle(SPRITES.heart, x, y, (Math.random() - 0.5) * 0.35, -0.65, 3, 0.013);
+  }
+
+  function spawnZzz(yBase) {
+    var sprite = Math.random() > 0.45 ? SPRITES.z_big : SPRITES.z_small;
+    spawnParticle(sprite, 198 + Math.random() * 10, yBase + 46, 0.28, -0.45, 3, 0.0085);
+  }
+
+  function spawnExcl(yBase) {
+    spawnParticle(SPRITES.excl, 214, yBase + 36, 0.08, -0.35, 4, 0.022);
+  }
+
+  // ================= 状态机配置 =================
+  // 可按需调整参数：
+  var ANNOYED_CHANCE = 0.14;   // 碰到头时被咬/被拍的概率 (14%)
+  var IDLE_TO_SLEEP_MS = 15000; // 普通状态下多久不互动开始睡觉
+  var AWAKE_BACK_SLEEP_MS = 7500; // 睡觉被碰醒后多久无人互动重新睡着
+
+  // 点进界面时随机为普通或睡觉
+  var state = Math.random() < 0.5 ? 'sleep' : 'normal';
+  var isLyingDown = (state === 'sleep');
+
+  var currentHeadY = isLyingDown ? SLEEP_DROP_Y : 0;
+  var currentAngle = 0;
+
+  var isHoldingHead = false;
+  var isActivelySliding = false;
+  var slideAccum = 0;
+  var lastPointerX = 0;
+  var lastPointerY = 0;
+  var lastSlideTime = 0;
+  var lastInteractTime = performance.now();
+  var pointerDownTime = 0;
+  var lastHeadTapTime = 0;
+  var DOUBLE_TAP_MS = 350; // 两次轻点间隔在 350ms 内算双击
+
+  var nextBlinkTime = performance.now() + 2600;
+  var nextPurrTime = 0;
+  var nextHeartTime = 0;
+  var nextZzzTime = 0;
+
+  var reactionType = null; // 'bite' | 'swat'
+  var reactionStart = 0;
+  var reactionDuration = 760;
+  var reactionCooldownUntil = 0;
+  var reactionSecondHitPlayed = false;
+
+  function toSvgPoint(clientX, clientY) {
+    var rect = svg.getBoundingClientRect();
+    return {
+      x: ((clientX - rect.left) / rect.width) * 260,
+      y: ((clientY - rect.top) / rect.height) * 260
+    };
+  }
+
+  function isPointInMatrix(pt, matrix, ox, oy, px) {
+    var c = Math.floor((pt.x - ox) / px);
+    var r = Math.floor((pt.y - oy) / px);
+    if (r < 0 || r >= matrix.length) return false;
+    var row = matrix[r];
+    if (c < 0 || c >= row.length) return false;
+    return !!(row[c] && row[c] !== '.');
+  }
+
+  function isTouchingCat(pt) {
+    var key = activeHeadKey || (isLyingDown ? 'blink' : 'open');
+    var mat = HEAD_FRAMES[key] || HEAD_FRAMES.open;
+    return isPointInMatrix(pt, mat, BASE_X, BASE_Y + currentHeadY, PX) ||
+           isPointInMatrix(pt, BODY_MATRIX, BASE_X, BASE_Y + 8 * PX, PX);
+  }
+
+  // ================= 指针交互（按压 vs 滑动） =================
+  svg.addEventListener('pointerdown', function (e) {
+    var pt = toSvgPoint(e.clientX, e.clientY);
+    if (!isTouchingCat(pt)) {
+      syncNativePetting(false);
+      return;
+    }
+    if (state === 'reaction') return;
+
+    var now = performance.now();
+    lastInteractTime = now;
+
+    // 趴下时双击猫头，恢复普通坐姿
+    if (isLyingDown && (now - lastHeadTapTime < DOUBLE_TAP_MS)) {
+      lastHeadTapTime = 0;
+      isLyingDown = false;
+      state = 'normal';
+      isHoldingHead = false;
+      isActivelySliding = false;
+      nextBlinkTime = now + 1800;
+      if (!window.AgPetBridge && navigator.vibrate) navigator.vibrate(18);
+      return;
+    }
+
+    // 小概率触发被咬或被爪子打
+    if (now > reactionCooldownUntil && Math.random() < ANNOYED_CHANCE) {
+      state = 'reaction';
+      reactionType = Math.random() < 0.5 ? 'bite' : 'swat';
+      reactionStart = now;
+      reactionSecondHitPlayed = false;
+      reactionCooldownUntil = now + 4500;
+      isHoldingHead = false;
+      isActivelySliding = false;
+      syncNativePetting(false);
+      reportNativeX(e.clientX, true);
+      playSnapSound(reactionType === 'bite', 0);
+      spawnExcl(currentHeadY);
+      return;
+    }
+
+    isHoldingHead = true;
+    pointerDownTime = now;
+    isActivelySliding = false;
+    slideAccum = 0;
+    lastPointerX = pt.x;
+    lastPointerY = pt.y;
+    reportNativeX(e.clientX, true);
+
+    if (state === 'sleep') {
+      // 睡觉时碰到头：原地睁眼不动，不站起来
+      state = 'sleep_awake';
+      isLyingDown = true;
+    } else if (state === 'normal') {
+      // 普通状态手放上去：猫头被压下去，不晃动也不震动
+      state = 'pressed';
+      isLyingDown = false;
+    }
+  });
+
+  window.addEventListener('pointermove', function (e) {
+    if (!isHoldingHead || state === 'reaction') {
+      syncNativePetting(false);
+      return;
+    }
+
+    var pt = toSvgPoint(e.clientX, e.clientY);
+    if (!isTouchingCat(pt)) {
+      isActivelySliding = false;
+      if (state === 'petting') state = 'pressed';
+      if (state === 'sleep_petting') state = 'sleep_awake';
+      syncNativePetting(false);
+      return;
+    }
+
+    var dx = pt.x - lastPointerX;
+    var dy = pt.y - lastPointerY;
+    var dist = Math.sqrt(dx * dx + dy * dy);
+    lastPointerX = pt.x;
+    lastPointerY = pt.y;
+
+    if (dist > 0.8) {
+      slideAccum += dist;
+      var now = performance.now();
+      lastInteractTime = now;
+
+      if (slideAccum > 8) {
+        isActivelySliding = true;
+        lastSlideTime = now;
+
+        if (state === 'pressed') {
+          state = 'petting';
+          nextPurrTime = now;
+          nextHeartTime = now + 700;
+        } else if (state === 'sleep_awake') {
+          // 趴着的时候开始滑动：头保持原位，进入闭眼享受状态
+          state = 'sleep_petting';
+          nextPurrTime = now;
+          nextHeartTime = now + 700;
+        }
+        if (state === 'petting' || state === 'sleep_petting') {
+          reportNativeX(e.clientX, false);
+          syncNativePetting(true);
+        }
+      }
+    }
+  });
+
+  function releasePointer() {
+    syncNativePetting(false);
+    if (!isHoldingHead) return;
+    var now = performance.now();
+
+    if (slideAccum <= 8 && (now - pointerDownTime < 280)) {
+      lastHeadTapTime = now;
+    } else {
+      lastHeadTapTime = 0;
+    }
+
+    isHoldingHead = false;
+    isActivelySliding = false;
+    lastInteractTime = now;
+
+    if (state === 'pressed' || state === 'petting') {
+      state = 'normal';
+    } else if (state === 'sleep_petting') {
+      state = 'sleep_awake';
+    }
+  }
+
+  window.addEventListener('pointerup', releasePointer);
+  window.addEventListener('pointercancel', releasePointer);
+  window.addEventListener('blur', releasePointer);
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) releasePointer();
+  });
+
+  // ================= 主动画循环 =================
+  setHeadFrame(state === 'sleep' ? 'blink' : 'open');
+  // 首帧前同步落位，避免第一次进入猫界面时先看到坐姿再趴下
+  headPos.setAttribute('transform', 'translate(0,' + currentHeadY.toFixed(2) + ')');
+  headTilt.setAttribute('transform', 'rotate(' + currentAngle.toFixed(2) + ', 130, 148)');
+  var firstRender = true;
+  var lastRenderNow = -1;
+  var pageActive = true;
+  var rafId = 0;
+  var forceSnapOnResume = false;
+
+  function scheduleNextFrame() {
+    if (!pageActive || rafId) return;
+    rafId = requestAnimationFrame(render);
+  }
+
+  window.__agMeowSetActive = function (isActive) {
+    var next = !!isActive;
+    if (pageActive === next) return;
+    pageActive = next;
+    if (!pageActive) {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      syncNativePetting(false);
+    } else {
+      forceSnapOnResume = true;
+      scheduleNextFrame();
+    }
+  };
+
+  function render(now) {
+    rafId = 0;
+    if (!pageActive) return;
+    var resumedAfterPause = forceSnapOnResume || (lastRenderNow >= 0 && now - lastRenderNow > 800);
+    forceSnapOnResume = false;
+    lastRenderNow = now;
+    // 手指停住超过 260ms 停止晃动和震动
+    if (isActivelySliding && now - lastSlideTime > 260) {
+      isActivelySliding = false;
+      if (state === 'petting') state = 'pressed';
+      if (state === 'sleep_petting') state = 'sleep_awake';
+      syncNativePetting(false);
+    }
+
+    // 长时间不互动自动入睡
+    if (state === 'normal' && now - lastInteractTime > IDLE_TO_SLEEP_MS) {
+      state = 'sleep';
+      isLyingDown = true;
+      nextZzzTime = now + 900;
+    } else if (state === 'sleep_awake' && !isHoldingHead && now - lastInteractTime > AWAKE_BACK_SLEEP_MS) {
+      state = 'sleep';
+      isLyingDown = true;
+      nextZzzTime = now + 900;
+    }
+
+    var targetHeadY = isLyingDown ? SLEEP_DROP_Y : 0;
+    var targetAngle = 0;
+    var headKey = 'open';
+    swatPawNode.style.display = 'none';
+    swatSwipeNode.style.display = 'none';
+    bodyNormalNode.style.display = 'inline';
+    bodySwatNode.style.display = 'none';
+
+    if (state === 'normal') {
+      targetHeadY = 0;
+      if (now > nextBlinkTime) {
+        headKey = 'blink';
+        if (now > nextBlinkTime + 140) {
+          nextBlinkTime = now + 2600 + Math.random() * 2800;
+        }
+      } else {
+        headKey = 'open';
+      }
+    } else if (state === 'pressed') {
+      // 猫头被手指轻轻压下，耳朵压平，静止不动
+      targetHeadY = 9;
+      targetAngle = 0;
+      headKey = 'pressed';
+    } else if (state === 'petting') {
+      // 滑动抚摸：轻微晃动 + 闭眼享受 + 有节奏呼噜震动 + 少量爱心
+      targetHeadY = 8;
+      targetAngle = Math.sin(now / 260) * 2.4;
+      headKey = 'enjoy';
+
+      if (now >= nextPurrTime) {
+        playPurrPulse();
+        nextPurrTime = now + 540;
+      }
+      if (now >= nextHeartTime) {
+        spawnHeart(currentHeadY);
+        nextHeartTime = now + 1450;
+      }
+    } else if (state === 'sleep') {
+      // 低头趴在脚上，呼吸时极轻微起伏
+      var breath = Math.sin(now / 900) * 1.4;
+      targetHeadY = SLEEP_DROP_Y + breath;
+      targetAngle = 0;
+      headKey = 'blink';
+
+      if (now >= nextZzzTime) {
+        spawnZzz(currentHeadY);
+        nextZzzTime = now + 1450;
+      }
+    } else if (state === 'sleep_awake') {
+      // 趴着睁眼看你，不动不站起来
+      targetHeadY = SLEEP_DROP_Y;
+      targetAngle = 0;
+      if (now > nextBlinkTime) {
+        headKey = 'blink';
+        if (now > nextBlinkTime + 140) {
+          nextBlinkTime = now + 3200 + Math.random() * 2600;
+        }
+      } else {
+        headKey = 'open';
+      }
+    } else if (state === 'sleep_petting') {
+      // 趴着被滑动抚摸：头仍在原位，闭眼轻晃享受
+      targetHeadY = SLEEP_DROP_Y + 1;
+      targetAngle = Math.sin(now / 280) * 1.9;
+      headKey = 'enjoy';
+
+      if (now >= nextPurrTime) {
+        playPurrPulse();
+        nextPurrTime = now + 540;
+      }
+      if (now >= nextHeartTime) {
+        spawnHeart(currentHeadY);
+        nextHeartTime = now + 1500;
+      }
+    } else if (state === 'reaction') {
+      var elapsed = now - reactionStart;
+      var baseY = isLyingDown ? SLEEP_DROP_Y : 0;
+
+      if (elapsed >= reactionDuration) {
+        state = isLyingDown ? 'sleep_awake' : 'normal';
+        lastInteractTime = now;
+      } else if (reactionType === 'bite') {
+        // 两下快速张嘴合嘴咬
+        var bitePhase = Math.floor(elapsed / 190) % 2;
+        if (elapsed > 360 && !reactionSecondHitPlayed) {
+          playSnapSound(true, 1);
+          reactionSecondHitPlayed = true;
+        }
+        headKey = bitePhase === 0 ? 'bite_open' : 'bite_chomp';
+        targetHeadY = baseY + (bitePhase === 0 ? -5 : 2);
+        targetAngle = bitePhase === 0 ? -2.2 : 1.5;
+      } else if (reactionType === 'swat') {
+        // 飞机耳 + 小爪迅速拍打两下
+        var swatPhase = Math.floor(elapsed / 180) % 2;
+        if (elapsed > 350 && !reactionSecondHitPlayed) {
+          playSnapSound(false, 1);
+          reactionSecondHitPlayed = true;
+        }
+        headKey = 'swat';
+        targetHeadY = baseY + 2;
+        targetAngle = -2.0;
+
+        swatPawNode.style.display = 'inline';
+        swatSwipeNode.style.display = 'inline';
+        bodyNormalNode.style.display = 'none';
+        bodySwatNode.style.display = 'inline';
+        var pawX = swatPhase === 0 ? 186 : 162;
+        var pawY = swatPhase === 0 ? 64 : 84;
+        var pawRot = swatPhase === 0 ? -24 : -52;
+        swatPawNode.setAttribute('transform', 'translate(' + pawX + ',' + pawY + ') rotate(' + pawRot + ')');
+        swatSwipeNode.setAttribute('transform', 'translate(' + (pawX - 24) + ',' + (pawY - 6) + ')');
+      }
+    }
+
+    if (state !== 'petting' && state !== 'sleep_petting' && nativePetting) {
+      syncNativePetting(false);
+    }
+
+    // 首次进入或从后台恢复时，如果猫已处于睡觉状态，直接就位趴好，避免先坐后趴
+    var snapSleepPose = (firstRender || resumedAfterPause) &&
+      (state === 'sleep' || state === 'sleep_awake');
+    firstRender = false;
+    if (snapSleepPose) {
+      currentHeadY = targetHeadY;
+      currentAngle = targetAngle;
+    } else {
+      // 平滑插值过渡（普通入睡时头会自然缓慢低下盖住身体）
+      var lerpY = 0.24;
+      if (state === 'sleep' && Math.abs(targetHeadY - currentHeadY) > 4) {
+        lerpY = 0.08; // 慢慢低头入睡
+      } else if (state === 'normal' && currentHeadY > 12) {
+        lerpY = 0.14; // 双击后顺滑抬头站起
+      }
+      currentHeadY += (targetHeadY - currentHeadY) * lerpY;
+      currentAngle += (targetAngle - currentAngle) * 0.22;
+    }
+
+    setHeadFrame(headKey);
+    headPos.setAttribute('transform', 'translate(0,' + currentHeadY.toFixed(2) + ')');
+    headTilt.setAttribute('transform', 'rotate(' + currentAngle.toFixed(2) + ', 130, 148)');
+
+    // 更新漂浮像素粒子（爱心 / Zzz / 惊叹号）
+    for (var i = particles.length - 1; i >= 0; i--) {
+      var p = particles[i];
+      p.x += p.vx;
+      p.y += p.vy;
+      p.life -= p.decay;
+      if (p.life <= 0) {
+        if (p.el.parentNode) p.el.parentNode.removeChild(p.el);
+        particles.splice(i, 1);
+        continue;
+      }
+      p.el.setAttribute('transform', 'translate(' + p.x.toFixed(1) + ',' + p.y.toFixed(1) + ')');
+      p.el.setAttribute('opacity', Math.min(1, p.life * 1.4).toFixed(2));
+    }
+
+    scheduleNextFrame();
+  }
+
+  scheduleNextFrame();
+})();
+</script>
+</body>
+</html>

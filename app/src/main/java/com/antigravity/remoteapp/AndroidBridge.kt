@@ -59,15 +59,10 @@ class AndroidBridge(private val appContext: android.content.Context) {
     @JavascriptInterface
     fun updateTheme(isDark: Boolean, backgroundColor: String?) {
         if (!isCallerOfficial()) return
-        val parsed = try {
-            Color.parseColor(backgroundColor?.trim())
-        } catch (e: Exception) {
-            if (isDark) 0xFF121212.toInt() else Color.WHITE
-        }
         mainHandler.post {
             if (!WebViewHolder.isOfficialPage()) return@post
-            AppPrefs.saveTheme(appContext, isDark, parsed)
-            themeListener?.invoke(isDark, parsed)
+            AppPrefs.saveTheme(appContext, false, android.graphics.Color.WHITE)
+            themeListener?.invoke(false, android.graphics.Color.WHITE)
         }
     }
 
@@ -125,6 +120,17 @@ class AndroidBridge(private val appContext: android.content.Context) {
         }
     }
 
+    /** Automation page structure synced from the official DOM (official origin only). */
+    @JavascriptInterface
+    fun syncAutomations(json: String?) {
+        if (!isCallerOfficial()) return
+        if (json.isNullOrBlank() || json.length > 120_000) return
+        mainHandler.post {
+            if (!WebViewHolder.isOfficialPage()) return@post
+            try { automationsListener?.invoke(json) } catch (_: Throwable) {}
+        }
+    }
+
     /** Locks native swipe-back while the user is scrolling a code block or table. */
     @JavascriptInterface
     fun setSwipeLock(locked: Boolean) {
@@ -150,6 +156,42 @@ class AndroidBridge(private val appContext: android.content.Context) {
         mainHandler.post {
             if (!WebViewHolder.isOfficialPage()) return@post
             notificationSettingsListener?.invoke()
+        }
+    }
+
+    /** Structured web action Ack from the official page (main thread, official origin only). */
+    @JavascriptInterface
+    fun onWebActionAck(json: String?) {
+        if (!isCallerOfficial()) return
+        val raw = json?.trim().orEmpty()
+        if (raw.isEmpty() || raw.length > 16_384) return
+        mainHandler.post {
+            if (!WebViewHolder.isOfficialPage()) return@post
+            try { webActionAckListener?.invoke(raw) } catch (_: Throwable) {}
+        }
+    }
+
+    /** Native-mirrored web dialog / approval / ask-question payload from web_dialog_bridge.js. */
+    @JavascriptInterface
+    fun onWebDialog(json: String?) {
+        if (!isCallerOfficial()) return
+        val raw = json?.trim().orEmpty()
+        if (raw.isEmpty() || raw.length > 32_768) return
+        mainHandler.post {
+            if (!WebViewHolder.isOfficialPage()) return@post
+            try { webDialogListener?.invoke(raw) } catch (_: Throwable) {}
+        }
+    }
+
+    /** Notifies Android when a previously mirrored web dialog has closed in DOM. */
+    @JavascriptInterface
+    fun onWebDialogClosed(json: String?) {
+        if (!isCallerOfficial()) return
+        val raw = json?.trim().orEmpty()
+        if (raw.isEmpty() || raw.length > 4_096) return
+        mainHandler.post {
+            if (!WebViewHolder.isOfficialPage()) return@post
+            try { webDialogClosedListener?.invoke(raw) } catch (_: Throwable) {}
         }
     }
 
@@ -196,7 +238,19 @@ class AndroidBridge(private val appContext: android.content.Context) {
         @Volatile
         var profileListener: ((String) -> Unit)? = null
         @Volatile
+        var conversationViewListener: ((String) -> Unit)? = null
+
+        @Volatile
+        var selectorOptionsListener: ((String) -> Unit)? = null
+
+        @Volatile
         var shellStateListener: ((String) -> Unit)? = null
+        @Volatile
+        var webConversationReadyListener: ((String) -> Unit)? = null
+        @Volatile
+        var webModelsListener: ((String) -> Unit)? = null
+        @Volatile
+        var webActionAckListener: ((String) -> Unit)? = null
         @Volatile
         var swipeLockListener: ((Boolean) -> Unit)? = null
         @Volatile
@@ -205,5 +259,33 @@ class AndroidBridge(private val appContext: android.content.Context) {
         var notificationSettingsListener: (() -> Unit)? = null
         @Volatile
         var shellActionResultListener: ((String, Boolean) -> Unit)? = null
+        @Volatile
+        var contextUsageLiveListener: ((String) -> Unit)? = null
+        @Volatile
+        var composerDataListener: ((String) -> Unit)? = null
+
+        /** Invoked on main thread when the official page returns a fetched file preview. */
+        @Volatile
+        var filePreviewListener: ((String) -> Unit)? = null
+
+        /** Invoked on main thread when the official Automations page DOM is harvested. */
+        @Volatile
+        var automationsListener: ((String) -> Unit)? = null
+
+        /** Invoked on main thread with dropdown options harvested from the Automations form. */
+        @Volatile
+        var automationsDropdownListener: ((String) -> Unit)? = null
+
+        /** Invoked on main thread with location popup rows harvested from the Plugins page. */
+        @Volatile
+        var locationPopupListener: ((String) -> Unit)? = null
+
+        /** Invoked on main thread when web_dialog_bridge.js detects a web modal or ask-question card. */
+        @Volatile
+        var webDialogListener: ((String) -> Unit)? = null
+
+        /** Invoked on main thread when a mirrored web dialog closes in the DOM. */
+        @Volatile
+        var webDialogClosedListener: ((String) -> Unit)? = null
     }
 }

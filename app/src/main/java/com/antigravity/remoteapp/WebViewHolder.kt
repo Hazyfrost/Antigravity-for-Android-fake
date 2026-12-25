@@ -78,6 +78,7 @@ object WebViewHolder {
         val wrapper = MutableContextWrapper(app)
         contextWrapper = wrapper
         val wv = HeadlessWebView(wrapper)
+        wv.setBackgroundColor(android.graphics.Color.WHITE)
         wv.layoutParams = ViewGroup.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
@@ -147,8 +148,11 @@ object WebViewHolder {
             (wv.parent as? ViewGroup)?.removeView(wv)
             container.addView(
                 wv,
-                ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.MATCH_PARENT
+                0,
+                ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.MATCH_PARENT
+                )
             )
         }
         return wv
@@ -178,13 +182,29 @@ object WebViewHolder {
                 cacheMode = WebSettings.LOAD_DEFAULT
                 mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                 userAgentString = MOBILE_UA
-                // Headless engine never needs images or media playback. Keep network loads enabled
-                // for HTML/JS/CSS/JSON/WebSocket; WebViewClient.shouldInterceptRequest blocks all
-                // image/video/audio/font subresources at the network boundary.
-                loadsImagesAutomatically = false
-                blockNetworkImage = true
+                // Visible hybrid WebView needs page images/fonts/icons to render its UI.
+                loadsImagesAutomatically = true
+                blockNetworkImage = false
                 mediaPlaybackRequiresUserGesture = true
             }
+            try {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    wv.setForceDarkAllowed(false)
+                }
+            } catch (_: Exception) {}
+            try {
+                if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.ALGORITHMIC_DARKENING)) {
+                    androidx.webkit.WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, false)
+                }
+            } catch (_: Exception) {}
+            try {
+                if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.FORCE_DARK)) {
+                    androidx.webkit.WebSettingsCompat.setForceDark(
+                        wv.settings,
+                        androidx.webkit.WebSettingsCompat.FORCE_DARK_OFF
+                    )
+                }
+            } catch (_: Exception) {}
             try {
                 wv.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
             } catch (e: Exception) {
@@ -286,8 +306,9 @@ object WebViewHolder {
         } catch (e: Exception) {
             Log.d(TAG, "old WebView cleanup skipped: ${e.javaClass.simpleName}")
         }
-        val target = listOf(lastOfficialUrl, fallbackUrl, lastKnownMainUrl)
-            .firstOrNull { QrPayloadParser.isOfficialUrl(it) } ?: KeepAliveService.START_URL
+        val candidate = listOf(lastOfficialUrl, fallbackUrl, lastKnownMainUrl)
+            .firstOrNull { QrPayloadParser.isOfficialUrl(it) }
+        val target = sanitizeBootUrl(candidate)
         init(activity.applicationContext)
         val wv = attachToActivity(activity, container)
         configure(wv)
@@ -370,14 +391,14 @@ object WebViewHolder {
         try {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
                 val css = readAssetSafe(app, "mobile_patch.css")
-                val guardJs = readAssetSafe(app, "headless_guard.js")
                 val shellJs = readAssetSafe(app, "shell_ui.js")
                 val ctxJs = readAssetSafe(app, "context_usage.js")
+                val guardJs = readAssetSafe(app, "headless_guard.js")
                 val bootstrap = buildString {
                     append("(function(){\n")
                     append("  if (window.__agDocStartInstalled) return;\n")
                     append("  window.__agDocStartInstalled = true;\n")
-                    append("  try{\n").append(guardJs).append("\n}catch(e){}\n")
+                    append("  try{\n").append(guardJs).append("\n  }catch(e){}\n")
                     append("  var cssText = ").append(JSONObject.quote(css)).append(";\n")
                     append("  function injectCss(){\n")
                     append("    try{\n")
@@ -436,6 +457,11 @@ object WebViewHolder {
                                 JSONObject().put("cmd", "setUser").put("name", currentFirstNameForFrames).toString()
                             )
                         }
+                        if (currentModeForFrames == "conversation" || currentModeForFrames == "newchat") {
+                            replyProxy.postMessage(
+                                JSONObject().put("cmd", "requestConversation").toString()
+                            )
+                        }
                     } catch (_: Exception) {}
                 }
                 "conversations" -> {
@@ -454,11 +480,35 @@ object WebViewHolder {
                         }
                     }
                 }
+                "conversationView" -> {
+                    val data = obj.optJSONObject("data")?.toString() ?: obj.optString("data", "")
+                    if (data.isNotBlank() && data.length <= 2_000_000) {
+                        runOnMain {
+                            if (isOfficialPage()) AndroidBridge.conversationViewListener?.invoke(data)
+                        }
+                    }
+                }
+                "selectorOptions" -> {
+                    val data = obj.optJSONObject("data")?.toString() ?: obj.optString("data", "")
+                    if (data.isNotBlank() && data.length <= 160_000) {
+                        runOnMain {
+                            if (isOfficialPage()) AndroidBridge.selectorOptionsListener?.invoke(data)
+                        }
+                    }
+                }
                 "shellState" -> {
                     obj.put("fromIframe", !isMainFrame)
                     val data = obj.toString()
                     runOnMain {
                         if (isOfficialPage()) AndroidBridge.shellStateListener?.invoke(data)
+                    }
+                }
+                "webConversationReady" -> {
+                    if (raw.length <= 64000) {
+                        val data = obj.toString()
+                        runOnMain {
+                            if (isOfficialPage()) AndroidBridge.webConversationReadyListener?.invoke(data)
+                        }
                     }
                 }
                 "swipeLock" -> {
@@ -478,17 +528,10 @@ object WebViewHolder {
                     }
                 }
                 "theme" -> {
-                    val isDark = obj.optBoolean("isDark", false)
-                    val bgStr = obj.optString("backgroundColor", "")
-                    val parsed = try {
-                        android.graphics.Color.parseColor(bgStr.trim())
-                    } catch (_: Exception) {
-                        if (isDark) 0xFF131314.toInt() else android.graphics.Color.WHITE
-                    }
                     runOnMain {
                         if (isOfficialPage()) {
-                            AppPrefs.saveTheme(app, isDark, parsed)
-                            AndroidBridge.themeListener?.invoke(isDark, parsed)
+                            AppPrefs.saveTheme(app, false, android.graphics.Color.WHITE)
+                            AndroidBridge.themeListener?.invoke(false, android.graphics.Color.WHITE)
                         }
                     }
                 }
@@ -502,11 +545,60 @@ object WebViewHolder {
                         }
                     }
                 }
+                "contextUsageLive" -> {
+                    runOnMain { if (isOfficialPage()) AndroidBridge.contextUsageLiveListener?.invoke(obj.toString()) }
+                }
+                "composerData" -> {
+                    val data = obj.optJSONObject("data")?.toString() ?: obj.optString("data", "")
+                    if (data.isNotBlank() && data.length <= 250_000) {
+                        runOnMain { if (isOfficialPage()) AndroidBridge.composerDataListener?.invoke(data) }
+                    }
+                }
                 "actionResult" -> {
                     val action = obj.optString("action", "")
                     val ok = obj.optBoolean("ok", false)
                     runOnMain {
                         AndroidBridge.shellActionResultListener?.invoke(action, ok)
+                    }
+                }
+                "automationsDropdown" -> {
+                    if (raw.length <= 120_000) {
+                        val data = obj.toString()
+                        runOnMain {
+                            if (isOfficialPage()) AndroidBridge.automationsDropdownListener?.invoke(data)
+                        }
+                    }
+                }
+                "locationPopup" -> {
+                    if (raw.length <= 64_000) {
+                        val data = obj.toString()
+                        runOnMain {
+                            if (isOfficialPage()) AndroidBridge.locationPopupListener?.invoke(data)
+                        }
+                    }
+                }
+                "tabCache" -> {
+                    val tab = obj.optString("tab", "").trim().lowercase()
+                    val data = obj.optJSONObject("data")?.toString() ?: obj.optString("data", "")
+                    if ((tab == "automations" || tab == "plugins") && data.isNotBlank() && data.length <= 140_000) {
+                        val appCtx = app.applicationContext
+                        Thread {
+                            PreloadCacheStore.saveTabCache(appCtx, tab, data)
+                        }.start()
+                    }
+                }
+                "filePreview" -> {
+                    val data = obj.optJSONObject("data")?.toString() ?: obj.optString("data", "")
+                    if (data.isNotBlank() && data.length <= 1_500_000) {
+                        runOnMain {
+                            if (isOfficialPage()) AndroidBridge.filePreviewListener?.invoke(data)
+                        }
+                    }
+                }
+                "webModels" -> {
+                    val data = obj.optJSONObject("data")?.toString() ?: obj.optString("data", "")
+                    if (data.isNotBlank() && data.length <= 60_000) {
+                        runOnMain { if (isOfficialPage()) AndroidBridge.webModelsListener?.invoke(data) }
                     }
                 }
                 "localNotify" -> {

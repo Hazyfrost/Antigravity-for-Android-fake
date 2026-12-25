@@ -25,9 +25,9 @@ open class ShellSubPageView(
         paletteInitial: ShellPalette = ShellPalette.of(false)
     ) : this(context, context.getString(titleRes), paletteInitial)
 
-    var palette: ShellPalette = paletteInitial
+    var palette: ShellPalette = ShellPalette.originalLightPalette()
         set(value) {
-            field = value
+            field = ShellPalette.originalLightPalette()
             applyPalette()
         }
 
@@ -51,7 +51,7 @@ open class ShellSubPageView(
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             minimumHeight = context.shellDp(58)
-            setPadding(context.shellDp(4), context.shellDp(4), context.shellDp(16), context.shellDp(4))
+            setPadding(context.shellDp(4), context.shellDp(4), context.shellDp(4), context.shellDp(4))
         }
         backButton.apply {
             setImageResource(R.drawable.ic_arrow_back)
@@ -67,7 +67,8 @@ open class ShellSubPageView(
         }
         titleView.apply {
             text = titleText
-            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 22f)
+            gravity = Gravity.CENTER
+            setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20f)
             typeface = ShellFonts.medium(context)
             maxLines = 1
             isSingleLine = true
@@ -76,6 +77,7 @@ open class ShellSubPageView(
         }
         topBar.addView(backButton)
         topBar.addView(titleView)
+        topBar.addView(View(context).apply { layoutParams = LinearLayout.LayoutParams(context.shellDp(54), context.shellDp(48)) })
         addView(topBar, LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
         scrollView.isFillViewport = true
@@ -94,7 +96,7 @@ open class ShellSubPageView(
             val label = TextView(context).apply {
                 text = title
                 setTextColor(palette.textSecondary)
-                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13.5f)
+                setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14.5f)
                 typeface = ShellFonts.medium(context)
                 setPadding(
                     context.shellDp(28),
@@ -130,7 +132,7 @@ open class ShellSubPageView(
     protected fun addCardDivider(card: LinearLayout) {
         val divider = View(context).apply {
             setBackgroundColor(palette.divider)
-            layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.shellDp(1).coerceAtLeast(1))
+            layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, context.shellDp(1).coerceAtLeast(1)).apply { marginStart = context.shellDp(56); marginEnd = context.shellDp(20) }
         }
         cardDividers.add(divider)
         card.addView(divider)

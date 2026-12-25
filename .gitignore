@@ -13,17 +13,21 @@ keystore.properties
 # Firebase / push / PC bridge secrets — never commit
 google-services.json
 app/src/main/assets/fcm-config.json
+pc/fcm-service-account.json
 pc/fcm-service-account*.json
+pc/fcm_devices.json
+pc/fcm-client-config.json
 pc/device_token.txt
 pc/bridge-token.txt
 pc/bridge-tunnel-url.txt
+pc/bridge-tunnel-status.json
+pc/bridge-host-state.json
 pc/bridge-public-url.txt
 pc/cloudflared-token.txt
 pc/bridge-autostart.pid
 pc/.presence_state.json
 pc/bridge-audit.log
 pc/keepalive_heartbeat.json
-pc/fcm_devices.json
 .agent/
 NEON_*.md
 handoff.md

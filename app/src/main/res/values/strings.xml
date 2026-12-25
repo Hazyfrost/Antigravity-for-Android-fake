@@ -30,9 +30,7 @@
     <string name="menu_toggle_lightweight">Lightweight keep-alive</string>
     <string name="menu_toggle_snapshot_preview">Cold-start message preview</string>
     <string name="menu_clear_snapshot">Clear snapshot cache</string>
-    <string name="guide_hint">Keep-alive suggestions</string>
     <string name="guide_enable_notification">Allow notifications</string>
-    <string name="guide_disable_battery_opt">Disable battery optimization</string>
     <string name="guide_dismiss">Got it</string>
     <string name="file_chooser_title">Choose file</string>
     <string name="toast_desktop_ua">Switched to desktop UA</string>
@@ -224,4 +222,10 @@
     <string name="toast_fcm_syncing">Syncing FCM token…</string>
     <string name="toast_fcm_sync_started">FCM token sync started</string>
     <string name="toast_notifications_not_available">Notification settings are not available right now</string>
+    <string name="device_filter_all">All devices</string>
+    <string name="device_filter_remote">Remote</string>
+    <string name="cd_open_profile">Profile</string>
+    <string name="cd_open_terminal">Terminal</string>
+    <string name="cd_new_chat">New conversation</string>
+    <string name="cd_device_filter">Filter by device</string>
 </resources>

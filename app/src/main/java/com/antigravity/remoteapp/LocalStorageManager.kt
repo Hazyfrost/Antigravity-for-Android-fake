@@ -10,8 +10,11 @@ import java.util.Locale
  * Manages Antigravity's on-device storage:
  *  - Auto-download preferences (enabled, file types, network policy)
  *  - Auto-cleanup retention policy (default 7 days; 0 = permanent / never delete)
- *  - Real-time local file inventory, size breakdown, and safe cache pruning
- *    (never touches Keystore/EncryptedSharedPreferences credentials).
+ *  - Real-time local inventory, size breakdown, safe temporary-cache pruning and
+ *    app-downloaded file cleanup.
+ *
+ * Text message caches (persistent filesDir/conversation_text_cache + offline snapshots) are
+ * NEVER auto-deleted by prune/clear operations; only deleteAllTextMessages() removes them.
  */
 object LocalStorageManager {
 
@@ -42,6 +45,8 @@ object LocalStorageManager {
         val totalBytes: Long,
         val cacheBytes: Long,
         val snapshotBytes: Long,
+        val downloadBytes: Long,
+        val textCacheBytes: Long,
         val fileCount: Int,
         val files: List<StoredFileEntry>
     )
@@ -77,9 +82,6 @@ object LocalStorageManager {
         AppPrefs.get(context).edit().putInt(KEY_RETENTION_DAYS, days.coerceAtLeast(0)).apply()
     }
 
-    fun downloadsCacheDir(context: Context): File =
-        File(context.applicationContext.cacheDir, "ag_downloads").apply { mkdirs() }
-
     fun snapshotsDir(context: Context): File =
         File(context.applicationContext.filesDir, "snapshots").apply { mkdirs() }
 
@@ -88,13 +90,15 @@ object LocalStorageManager {
         val entries = ArrayList<StoredFileEntry>()
         var cacheBytes = 0L
         var snapshotBytes = 0L
+        var downloadBytes = 0L
+        var textCacheBytes = 0L
 
-        fun collectDir(dir: File?, category: String, isSnapshot: Boolean) {
+        fun collectDir(dir: File?, category: String, onBytes: (Long) -> Unit, skip: (File) -> Boolean = { false }) {
             if (dir == null || !dir.exists()) return
             dir.walkTopDown().forEach { f ->
-                if (f.isFile) {
+                if (f.isFile && !skip(f)) {
                     val len = f.length().coerceAtLeast(0L)
-                    if (isSnapshot) snapshotBytes += len else cacheBytes += len
+                    onBytes(len)
                     val rel = try {
                         f.relativeTo(dir).path
                     } catch (_: Exception) {
@@ -105,43 +109,73 @@ object LocalStorageManager {
             }
         }
 
-        collectDir(app.cacheDir, "Cache & Previews", isSnapshot = false)
-        collectDir(snapshotsDir(app), "Offline Snapshots", isSnapshot = true)
-
+        // Temporary cache (does NOT contain persistent text messages).
+        collectDir(app.cacheDir, "Cache & Previews", { cacheBytes += it })
+        // Persistent text message cache (manual delete only).
+        collectDir(PreloadCacheStore.textCacheDir(app), "Text message cache", { textCacheBytes += it })
+        // Offline text snapshots (manual delete only).
+        collectDir(snapshotsDir(app), "Offline Snapshots", { snapshotBytes += it })
         val legacySnap = File(app.filesDir, "chat_snapshot.json")
         if (legacySnap.isFile) {
             val len = legacySnap.length().coerceAtLeast(0L)
             snapshotBytes += len
             entries.add(StoredFileEntry("Offline Snapshots", legacySnap.name, len, legacySnap.lastModified()))
         }
+        // App-downloaded files in public Downloads/Antigravity.
+        try {
+            for (d in FileDownloadManager.listDownloads(app)) {
+                downloadBytes += d.sizeBytes
+                entries.add(
+                    StoredFileEntry(
+                        "Downloaded files",
+                        d.locationLabel,
+                        d.sizeBytes,
+                        d.downloadedAt
+                    )
+                )
+            }
+        } catch (_: Exception) {
+        }
 
         val sorted = entries.sortedByDescending { it.sizeBytes }
         return StorageSummary(
-            totalBytes = cacheBytes + snapshotBytes,
+            totalBytes = cacheBytes + snapshotBytes + downloadBytes + textCacheBytes,
             cacheBytes = cacheBytes,
             snapshotBytes = snapshotBytes,
+            downloadBytes = downloadBytes,
+            textCacheBytes = textCacheBytes,
             fileCount = sorted.size,
             files = sorted
         )
     }
 
-    /** Deletes expired files in cacheDir older than retentionDays. Returns freed bytes. */
+    /**
+     * Automatic cleanup: deletes expired temporary cache files in cacheDir older than
+     * retentionDays AND app-downloaded files under Downloads/Antigravity older than
+     * retentionDays (default 7 days). Never touches text message cache or offline snapshots.
+     */
     fun pruneExpiredCache(context: Context): Long {
         val days = retentionDays(context)
         if (days <= 0) return 0L
         val cutoff = System.currentTimeMillis() - days * 24L * 60L * 60L * 1000L
         val app = context.applicationContext
         var freed = 0L
-        app.cacheDir?.walkBottomUp()?.forEach { f ->
+        val cacheDir = app.cacheDir
+        cacheDir?.walkBottomUp()?.forEach { f ->
             if (f.isFile && f.lastModified() in 1 until cutoff) {
                 val len = f.length().coerceAtLeast(0L)
                 if (f.delete()) freed += len
             }
         }
+        // Only files downloaded by this app into its own public Downloads/Antigravity folder.
+        freed += FileDownloadManager.autoPruneOlderThanDays(app, days)
         return freed
     }
 
-    /** Clears temporary cache files in cacheDir without touching auth credentials or offline snapshots. */
+    /**
+     * Clears temporary cache files in cacheDir. Keeps auth credentials, persistent text message
+     * cache, offline text snapshots, and public Downloads/Antigravity downloads untouched.
+     */
     fun clearTemporaryCache(context: Context): Long {
         val app = context.applicationContext
         var freed = 0L
@@ -151,6 +185,29 @@ object LocalStorageManager {
                 if (f.delete()) freed += len
             }
         }
+        PreloadCacheStore.clearMemory()
+        return freed
+    }
+
+    /**
+     * Explicit manual action from Data & Storage ONLY: deletes every local text message cache
+     * (memory + persistent disk) and offline text snapshots. Returns freed bytes.
+     */
+    fun deleteAllTextMessages(context: Context): Long {
+        val app = context.applicationContext
+        var freed = 0L
+        fun sizeOf(dir: File) {
+            try {
+                dir.walkTopDown().forEach { if (it.isFile) freed += it.length().coerceAtLeast(0L) }
+            } catch (_: Exception) {
+            }
+        }
+        sizeOf(PreloadCacheStore.textCacheDir(app))
+        sizeOf(snapshotsDir(app))
+        val legacySnap = File(app.filesDir, "chat_snapshot.json")
+        if (legacySnap.isFile) freed += legacySnap.length().coerceAtLeast(0L)
+        PreloadCacheStore.deleteAllTextCache(app)
+        ChatSnapshotStore.clearAll(app)
         return freed
     }
 

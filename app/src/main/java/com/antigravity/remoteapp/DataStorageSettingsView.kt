@@ -12,17 +12,20 @@ import android.widget.Toast
 
 /**
  * Native Data & Storage subpage inside Settings (Profile-style grouped white cards):
- *  - Local storage breakdown, file browser, and safe cache clear
+ *  - Local storage breakdown, file browser, and safe temporary cache clear
  *  - Auto-download toggle, file type multi-select, and network condition picker
- *  - Auto-cleanup retention policy (default 7 days; option Forever/Permanent) + run now
+ *  - Auto-cleanup retention policy (default 7 days; manual + auto only touch app files)
+ *  - Manual one-click cleanup of app-downloaded files by time range
+ *    (last hour / older than 1 day / 1 week / 1 month) in public Downloads/Antigravity
+ *  - Explicit manual "Delete all text messages" (the ONLY way text message cache is deleted)
  */
 class DataStorageSettingsView(context: Context) : ShellSubPageView(context, "Data & Storage") {
 
     private val appContext = context.applicationContext
 
     private val usageRow = ShellRowView(context, palette, R.drawable.ic_storage, "Local storage used", "Calculating...", showChevron = false)
-    private val browseFilesRow = ShellRowView(context, palette, R.drawable.ic_diagnostics, "Browse local files", "Inspect cached logs, previews, and snapshots", showChevron = true)
-    private val clearCacheRow = ShellRowView(context, palette, R.drawable.ic_refresh, "Clear cached files", "Remove temporary logs and preview images", showChevron = true)
+    private val browseFilesRow = ShellRowView(context, palette, R.drawable.ic_diagnostics, "Browse local files", "Inspect cached logs, previews, downloads, and snapshots", showChevron = true)
+    private val clearCacheRow = ShellRowView(context, palette, R.drawable.ic_refresh, "Clear cached files", "Remove temporary logs and preview images (keeps text messages & downloads)", showChevron = true)
 
     private val autoDlRow = ShellRowView(context, palette, R.drawable.ic_nav_automation, "Auto-download files", "Download logs and previews locally for fast viewing", showChevron = false)
     private val autoDlSwitch = Switch(context)
@@ -30,7 +33,10 @@ class DataStorageSettingsView(context: Context) : ShellSubPageView(context, "Dat
     private val networkRow = ShellRowView(context, palette, R.drawable.ic_link, "Download over", "", showChevron = true)
 
     private val retentionRow = ShellRowView(context, palette, R.drawable.ic_schedule, "Auto-cleanup retention", "", showChevron = true)
-    private val runCleanupRow = ShellRowView(context, palette, R.drawable.ic_shield_check, "Run cleanup now", "Remove cached files older than retention window", showChevron = true)
+    private val runCleanupRow = ShellRowView(context, palette, R.drawable.ic_shield_check, "Run cleanup now", "Remove expired temp cache and app downloads older than retention window", showChevron = true)
+
+    private val clearDownloadsRow = ShellRowView(context, palette, R.drawable.ic_folder, "Clear downloaded files", "Manual one-click cleanup in public Downloads/Antigravity by time range", showChevron = true)
+    private val deleteTextRow = ShellRowView(context, palette, R.drawable.ic_diagnostics, "Delete all text messages", "Manual only · clears local conversation text cache (never auto-deleted)", showChevron = true)
 
     private val noteView = TextView(context)
     private var lastSummary: LocalStorageManager.StorageSummary? = null
@@ -67,6 +73,8 @@ class DataStorageSettingsView(context: Context) : ShellSubPageView(context, "Dat
             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
             refreshStorageStats()
         }
+        clearDownloadsRow.setOnClickListener { showDownloadCleanupRangePicker() }
+        deleteTextRow.setOnClickListener { confirmDeleteAllTextMessages() }
 
         val storageCard = addCardSection("Local storage")
         storageCard.addView(usageRow)
@@ -87,8 +95,15 @@ class DataStorageSettingsView(context: Context) : ShellSubPageView(context, "Dat
         addCardDivider(cleanupCard)
         cleanupCard.addView(runCleanupRow)
 
+        val manualCard = addCardSection("Manual cleanup")
+        manualCard.addView(clearDownloadsRow)
+        addCardDivider(manualCard)
+        manualCard.addView(deleteTextRow)
+
         noteView.apply {
-            text = "Credentials and pairing keys are stored securely in Android Keystore. Built-in UI patches, icons, and notification sounds are bundled locally inside the app."
+            text = "Only files downloaded by this app into Download/Antigravity can be cleaned up here; other apps' or personal files are never touched. " +
+                "Text messages are stored persistently and are never auto-deleted by time, cache clearing, or download cleanup — " +
+                "use “Delete all text messages” to remove them manually. Credentials and pairing keys are stored securely in Android Keystore."
             setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f)
             setPadding(context.shellDp(24), context.shellDp(16), context.shellDp(24), context.shellDp(18))
             setLineSpacing(context.shellSp(2f), 1f)
@@ -121,7 +136,9 @@ class DataStorageSettingsView(context: Context) : ShellSubPageView(context, "Dat
         usageRow.updateSummary(
             "${LocalStorageManager.formatBytes(summary.totalBytes)} total · " +
                 "${LocalStorageManager.formatBytes(summary.cacheBytes)} cache · " +
-                "${LocalStorageManager.formatBytes(summary.snapshotBytes)} snapshots (${summary.fileCount} files)"
+                "${LocalStorageManager.formatBytes(summary.downloadBytes)} downloads · " +
+                "${LocalStorageManager.formatBytes(summary.textCacheBytes + summary.snapshotBytes)} text messages/snapshots " +
+                "(${summary.fileCount} files)"
         )
     }
 
@@ -138,7 +155,7 @@ class DataStorageSettingsView(context: Context) : ShellSubPageView(context, "Dat
             )
             return
         }
-        val items = summary.files.take(60).map { f ->
+        val items = summary.files.take(80).map { f ->
             "[${f.category}]\n${f.displayName}  (${LocalStorageManager.formatBytes(f.sizeBytes)} · ${LocalStorageManager.formatDate(f.lastModified)})"
         }.toTypedArray()
         ShellDialog.showList(
@@ -155,13 +172,77 @@ class DataStorageSettingsView(context: Context) : ShellSubPageView(context, "Dat
             context = context,
             palette = palette,
             title = "Clear cached files?",
-            message = "Temporary logs, previews, and WebView cache will be removed. Your sign-in session, credentials, and offline conversation snapshots will be kept.",
+            message = "Temporary logs, previews, preloaded Automations/Plugins UI cache, and cached file contents will be removed. " +
+                "Text messages, offline text snapshots, files downloaded to Downloads/Antigravity, bundled UI assets, your sign-in session, and credentials will be kept.",
             positiveLabel = "Clear",
             negativeLabel = "Cancel",
             isDestructive = true
         ) {
             val freed = LocalStorageManager.clearTemporaryCache(appContext)
             Toast.makeText(context, "Cleared ${LocalStorageManager.formatBytes(freed)}", Toast.LENGTH_SHORT).show()
+            refreshStorageStats()
+        }
+    }
+
+    private fun showDownloadCleanupRangePicker() {
+        val ranges = FileDownloadManager.CleanupRange.values()
+        val now = System.currentTimeMillis()
+        val previews = ranges.map { FileDownloadManager.previewCleanup(appContext, it) }
+        val labels = ranges.mapIndexed { idx, range ->
+            val p = previews[idx]
+            "${range.label}  (${p.count} files · ${LocalStorageManager.formatBytes(p.bytes)})"
+        }.toTypedArray()
+        ShellDialog.showSingleChoice(
+            context = context,
+            palette = palette,
+            title = "Clear downloaded files",
+            options = labels,
+            selectedIndex = 1
+        ) { which ->
+            val range = ranges.getOrNull(which) ?: return@showSingleChoice
+            val preview = previews.getOrNull(which) ?: return@showSingleChoice
+            if (preview.count <= 0) {
+                Toast.makeText(context, "No app-downloaded files match: ${range.label}", Toast.LENGTH_SHORT).show()
+                return@showSingleChoice
+            }
+            ShellDialog.showConfirm(
+                context = context,
+                palette = palette,
+                title = "Delete downloaded files?",
+                message = "Delete ${preview.count} app-downloaded file(s) (${LocalStorageManager.formatBytes(preview.bytes)}) matching “${range.label}” from Download/Antigravity?\n\nOnly files downloaded by Antigravity are removed. Other files on your phone are never touched.",
+                positiveLabel = "Delete",
+                negativeLabel = "Cancel",
+                isDestructive = true
+            ) {
+                val result = FileDownloadManager.cleanupByRange(appContext, range)
+                val tail = if (result.failed > 0) " (${result.failed} could not be removed)" else ""
+                Toast.makeText(
+                    context,
+                    "Deleted ${result.count} file(s) · ${LocalStorageManager.formatBytes(result.bytes)}$tail",
+                    Toast.LENGTH_SHORT
+                ).show()
+                refreshStorageStats()
+            }
+        }
+    }
+
+    private fun confirmDeleteAllTextMessages() {
+        ShellDialog.showConfirm(
+            context = context,
+            palette = palette,
+            title = "Delete all text messages?",
+            message = "This manually clears ALL local conversation text message caches and offline text snapshots (memory and disk), including preloaded conversation previews. " +
+                "Downloaded files are not affected. This cannot be undone and is the only way text message cache is deleted.",
+            positiveLabel = "Delete all",
+            negativeLabel = "Cancel",
+            isDestructive = true
+        ) {
+            val freed = LocalStorageManager.deleteAllTextMessages(appContext)
+            Toast.makeText(
+                context,
+                "Deleted all text message cache (${LocalStorageManager.formatBytes(freed)} freed)",
+                Toast.LENGTH_SHORT
+            ).show()
             refreshStorageStats()
         }
     }
@@ -210,7 +291,7 @@ class DataStorageSettingsView(context: Context) : ShellSubPageView(context, "Dat
         ShellDialog.showSingleChoice(
             context = context,
             palette = palette,
-            title = "Keep cached files",
+            title = "Auto-cleanup retention",
             options = labels,
             selectedIndex = active
         ) { which ->
@@ -228,7 +309,8 @@ class DataStorageSettingsView(context: Context) : ShellSubPageView(context, "Dat
         listOf(
             usageRow, browseFilesRow, clearCacheRow,
             autoDlRow, fileTypesRow, networkRow,
-            retentionRow, runCleanupRow
+            retentionRow, runCleanupRow,
+            clearDownloadsRow, deleteTextRow
         ).forEach { it.applyPalette(palette) }
         noteView.setTextColor(palette.textSecondary)
     }

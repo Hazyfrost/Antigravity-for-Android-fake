@@ -1,0 +1,7 @@
+{
+  "name": "antigravity-remote-bridge",
+  "displayName": "Antigravity Remote Bridge",
+  "version": "1.0.0",
+  "description": "PC 端 Antigravity Remote Bridge 运维插件：管理本地桥接服务与 Cloudflare 隧道，查看配对二维码与隧道地址，检查 FCM 推送配置；仅做 existence/摘要检查，绝不输出私钥或设备 token。",
+  "keywords": ["antigravity", "remote", "bridge", "cloudflare", "tunnel", "fcm", "pairing", "mcp"]
+}

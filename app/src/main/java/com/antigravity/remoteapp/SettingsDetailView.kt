@@ -98,15 +98,7 @@ class SettingsDetailView(
 
     private fun buildAppearance() {
         startSection("Display")
-        addPickerRow(
-            iconRes = R.drawable.ic_palette,
-            title = "Theme",
-            prefKey = "pref_theme_override",
-            defaultValue = "System default",
-            options = arrayOf("System default", "Light", "Dark")
-        ) { selected ->
-            callbacks.onThemeChanged(selected)
-        }
+        addInfoRow(R.drawable.ic_palette, "Theme", "Light")
         addPickerRow(
             iconRes = R.drawable.ic_settings,
             title = "Message text size",

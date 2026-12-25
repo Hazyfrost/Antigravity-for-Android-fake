@@ -77,4 +77,11 @@ dependencies {
     implementation("com.google.firebase:firebase-messaging:24.1.2")
     // Biometric / device-credential gate before opening the remote terminal.
     implementation("androidx.biometric:biometric:1.1.0")
+    // Test-only: reuse JUnit 4 bundled with the local Gradle distribution for offline unit tests.
+    testImplementation(
+        files(
+            gradle.gradleHomeDir!!.resolve("lib/junit-4.13.2.jar"),
+            gradle.gradleHomeDir!!.resolve("lib/hamcrest-core-1.3.jar")
+        )
+    )
 }

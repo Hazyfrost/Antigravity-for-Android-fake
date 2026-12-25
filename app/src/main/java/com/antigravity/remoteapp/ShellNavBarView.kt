@@ -4,25 +4,23 @@ import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.animation.ValueAnimator
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
+import android.graphics.Outline
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
 
-/**
- * Native 4-tab bottom navigation bar with enlarged icons (+2/3), no top gray divider,
- * and a flowing blue highlight pill that glides smoothly between selected tabs.
- */
-internal class ShellNavBarView(context: Context) : LinearLayout(context) {
-
+/** Floating bottom-right action row: four circular tab buttons to the left of the New chat FAB. */
+internal class ShellNavBarView(context: Context) : FrameLayout(context) {
     var palette: ShellPalette = ShellPalette.of(false)
         set(value) {
             field = value
@@ -38,298 +36,250 @@ internal class ShellNavBarView(context: Context) : LinearLayout(context) {
         }
 
     var onTabSelected: ((ShellTab) -> Unit)? = null
+    var onNewChatClick: (() -> Unit)? = null
 
     private data class ItemHolder(
         val tab: ShellTab,
-        val item: LinearLayout,
-        val indicator: FrameLayout,
+        val item: FrameLayout,
         val icon: ImageView,
-        val label: TextView,
-        val profileAvatar: FrameLayout? = null,
-        val profileRing: FrameLayout? = null,
-        val profileImage: ImageView? = null,
-        val profileFallback: ImageView? = null
+        val bg: GradientDrawable,
+        val outlineRes: Int,
+        val filledRes: Int,
+        var currentBgColor: Int = Color.WHITE,
+        var bgAnim: ValueAnimator? = null
     )
 
     private val items = ArrayList<ItemHolder>()
-    private val barStage = FrameLayout(context)
-    private val slidingPill = View(context)
     private val row = LinearLayout(context)
-    private var avatarBitmap: Bitmap? = null
-    private var pillAnim: AnimatorSet? = null
+    private val fab = FrameLayout(context)
+    private val fabIcon = ImageView(context)
+    private val fabBg = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL
+        setColor(0xFF3182FF.toInt())
+    }
+    private val buttonPx = context.shellDp(48)
+    private val gapPx = context.shellDp(8)
+    private val fabGapPx = context.shellDp(10)
+    private val fabPx = context.shellDp(61)
+    private val iconPx = context.shellDp(25)
+    private val fabIconPx = context.shellDp(40)
     private val flowInterpolator = PathInterpolator(0.2f, 0f, 0f, 1f)
-
-    private val pillWidthPx = context.shellDp(74)
-    private val pillHeightPx = context.shellDp(44)
-    private val barHeightPx = context.shellDp(78)
+    private val wobbleInterpolator = PathInterpolator(0.3f, 0f, 0.2f, 1f)
+    private var wobbleAnim: AnimatorSet? = null
 
     init {
-        orientation = VERTICAL
-        elevation = context.shellDp(20).toFloat()
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
-            outlineAmbientShadowColor = 0x66000000
-            outlineSpotShadowColor = 0x88000000.toInt()
-        }
-        outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-        clipToOutline = false
-        background = topRoundedSurface(palette.surface)
+        clipChildren = false
+        clipToPadding = false
+        setBackgroundColor(Color.TRANSPARENT)
 
-        barStage.layoutParams = LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, barHeightPx)
-
-        slidingPill.layoutParams = FrameLayout.LayoutParams(
-            pillWidthPx,
-            pillHeightPx,
-            Gravity.TOP or Gravity.START
-        ).apply {
-            topMargin = context.shellDp(6)
-        }
-        slidingPill.background = shellRoundedBg(palette.accentContainer, context.shellDp(22).toFloat())
-        barStage.addView(slidingPill)
-
-        row.orientation = HORIZONTAL
+        row.orientation = LinearLayout.HORIZONTAL
         row.gravity = Gravity.CENTER_VERTICAL
-        row.layoutParams = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.MATCH_PARENT
-        )
-        barStage.addView(row)
-        addView(barStage)
+        row.clipChildren = false
+        row.clipToPadding = false
+        addView(row, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
 
-        addItem(ShellTab.CONVERSATIONS, R.drawable.ic_nav_chat, R.string.nav_conversations)
-        addItem(ShellTab.AUTOMATIONS, R.drawable.ic_nav_automation, R.string.nav_automations)
-        addItem(ShellTab.PLUGINS, R.drawable.ic_nav_plugins, R.string.nav_plugins)
-        addProfileItem()
-
-        addOnLayoutChangeListener { _, left, _, right, _, oldLeft, _, oldRight, _ ->
-            if ((right - left) != (oldRight - oldLeft)) {
-                positionPillImmediate(selectedTab)
+        addItem(ShellTab.CONVERSATIONS, R.drawable.ic_nav_chat_outline, R.drawable.ic_nav_chat_filled, context.getString(R.string.nav_conversations))
+        addItem(ShellTab.AUTOMATIONS, R.drawable.ic_nav_automation_outline, R.drawable.ic_nav_automation_filled, context.getString(R.string.nav_automations))
+        addItem(ShellTab.PLUGINS, R.drawable.ic_nav_plugins_outline, R.drawable.ic_nav_plugins_filled, context.getString(R.string.nav_plugins))
+        addItem(ShellTab.MEOW, R.drawable.ic_nav_meow_outline, R.drawable.ic_nav_meow_filled, "Meow")
+        items.lastOrNull()?.let { last ->
+            val lp = last.item.layoutParams as? LinearLayout.LayoutParams
+            if (lp != null) {
+                lp.marginEnd = 0
+                last.item.layoutParams = lp
             }
         }
+
+        fab.apply {
+            layoutParams = LinearLayout.LayoutParams(fabPx, fabPx).apply {
+                marginStart = fabGapPx
+            }
+            isClickable = true
+            isFocusable = true
+            contentDescription = context.getString(R.string.cd_new_chat)
+            outlineProvider = ovalOutlineProvider()
+            elevation = context.resources.displayMetrics.density * 3f
+            setOnClickListener { onNewChatClick?.invoke() }
+        }
+        fabIcon.apply {
+            setImageResource(R.drawable.ic_new_chat)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            layoutParams = FrameLayout.LayoutParams(fabIconPx, fabIconPx, Gravity.CENTER)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        fab.addView(fabIcon)
+        row.addView(fab)
 
         applyPalette()
-        refreshSelection(animate = false, fromTab = null)
     }
 
-    private fun addItem(tab: ShellTab, iconRes: Int, labelRes: Int) {
-        val item = LinearLayout(context).apply {
-            orientation = VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
+    private fun ovalOutlineProvider() = object : ViewOutlineProvider() {
+        override fun getOutline(view: View, outline: Outline) {
+            outline.setOval(0, 0, view.width, view.height)
+        }
+    }
+
+    private fun addItem(tab: ShellTab, outlineRes: Int, filledRes: Int, desc: String) {
+        val bg = GradientDrawable().apply {
+            shape = GradientDrawable.OVAL
+            setColor(Color.WHITE)
+        }
+        val item = FrameLayout(context).apply {
+            layoutParams = LinearLayout.LayoutParams(buttonPx, buttonPx).apply {
+                marginEnd = gapPx
+            }
             isClickable = true
             isFocusable = true
-            contentDescription = context.getString(labelRes)
-            layoutParams = LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            contentDescription = desc
+            outlineProvider = ovalOutlineProvider()
+            elevation = context.resources.displayMetrics.density * 1.5f
+            clipToOutline = false
             setOnClickListener {
-                performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+                if (selectedTab != tab) performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+                wobbleTab(tab)
                 onTabSelected?.invoke(tab)
             }
         }
-        val indicator = FrameLayout(context).apply {
-            layoutParams = LinearLayout.LayoutParams(pillWidthPx, pillHeightPx).apply {
-                topMargin = context.shellDp(6)
+        val icon = ImageView(context).apply {
+            layoutParams = FrameLayout.LayoutParams(iconPx, iconPx, Gravity.CENTER)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setImageResource(outlineRes)
+            if (tab != ShellTab.MEOW) {
+                translationY = context.resources.displayMetrics.density * 1.5f
             }
-            gravity = Gravity.CENTER
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
-        val icon = context.shellIcon(iconRes, palette.textSecondary, 38).apply {
-            layoutParams = FrameLayout.LayoutParams(context.shellDp(38), context.shellDp(38), Gravity.CENTER)
-        }
-        indicator.addView(icon)
-        val label = context.shellText(
-            context.getString(labelRes), palette.textSecondary, 11.5f, maxLines = 1
-        ).apply {
-            gravity = Gravity.CENTER
-            setPadding(context.shellDp(2), context.shellDp(3), context.shellDp(2), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        item.addView(indicator)
-        item.addView(label)
+        item.addView(icon)
         row.addView(item)
-        items.add(ItemHolder(tab, item, indicator, icon, label))
+        items.add(ItemHolder(tab, item, icon, bg, outlineRes, filledRes, Color.WHITE))
     }
 
-    private fun addProfileItem() {
-        val tab = ShellTab.PROFILE
-        val labelRes = R.string.nav_profile
-        val item = LinearLayout(context).apply {
-            orientation = VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            isClickable = true
-            isFocusable = true
-            contentDescription = context.getString(labelRes)
-            layoutParams = LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-            setOnClickListener {
-                performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
-                onTabSelected?.invoke(tab)
-            }
-        }
-        val indicator = FrameLayout(context).apply {
-            layoutParams = LinearLayout.LayoutParams(pillWidthPx, pillHeightPx).apply {
-                topMargin = context.shellDp(6)
-            }
-            gravity = Gravity.CENTER
-        }
-        val ring = FrameLayout(context).apply {
-            layoutParams = FrameLayout.LayoutParams(context.shellDp(44), context.shellDp(44), Gravity.CENTER)
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-        }
-        val avatar = FrameLayout(context).apply {
-            layoutParams = FrameLayout.LayoutParams(context.shellDp(34), context.shellDp(34), Gravity.CENTER)
-            clipToOutline = true
-            outlineProvider = object : android.view.ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: android.graphics.Outline) {
-                    outline.setOval(0, 0, view.width, view.height)
-                }
-            }
-        }
-        val fallback = context.shellIcon(R.drawable.ic_nav_profile, palette.textSecondary, 24).apply {
-            layoutParams = FrameLayout.LayoutParams(context.shellDp(24), context.shellDp(24), Gravity.CENTER)
-        }
-        val image = ImageView(context).apply {
-            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            visibility = View.GONE
-            contentDescription = null
-        }
-        avatar.addView(fallback)
-        avatar.addView(image)
-        ring.addView(avatar)
-        indicator.addView(ring)
-        val label = context.shellText(
-            context.getString(labelRes), palette.textSecondary, 11.5f, maxLines = 1
-        ).apply {
-            gravity = Gravity.CENTER
-            setPadding(context.shellDp(2), context.shellDp(3), context.shellDp(2), 0)
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        }
-        item.addView(indicator)
-        item.addView(label)
-        row.addView(item)
-        items.add(ItemHolder(tab, item, indicator, fallback, label, profileAvatar = avatar, profileRing = ring, profileImage = image, profileFallback = fallback))
-    }
-
-    fun setAvatarBitmap(bitmap: Bitmap?) {
-        avatarBitmap = bitmap
-        val holder = items.firstOrNull { it.tab == ShellTab.PROFILE } ?: return
-        val image = holder.profileImage ?: return
-        val fallback = holder.profileFallback ?: return
-        if (bitmap != null) {
-            image.setImageBitmap(bitmap)
-            image.visibility = View.VISIBLE
-            fallback.visibility = View.GONE
-        } else {
-            image.setImageDrawable(null)
-            image.visibility = View.GONE
-            fallback.visibility = View.VISIBLE
-        }
-    }
+    fun setAvatarBitmap(bitmap: Bitmap?) {}
+    fun setProfileMembership(signedIn: Boolean, googleMember: Boolean) {}
 
     fun setBottomInset(bottomPx: Int) {
-        if (paddingBottom != bottomPx) setPadding(0, 0, 0, bottomPx)
+        translationY = -bottomPx.toFloat()
     }
 
-    private fun topRoundedSurface(color: Int): android.graphics.drawable.GradientDrawable {
-        val r = context.shellDp(24).toFloat()
-        return android.graphics.drawable.GradientDrawable().apply {
-            shape = android.graphics.drawable.GradientDrawable.RECTANGLE
-            setColor(color)
-            setStroke(context.shellDp(1).coerceAtLeast(1), if (palette.dark) 0x22FFFFFF else 0x1A000000)
-            cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+    fun setInteractionEnabled(enabled: Boolean) {
+        fun apply(v: View) {
+            v.isEnabled = enabled
+            if (v is ViewGroup) {
+                for (i in 0 until v.childCount) apply(v.getChildAt(i))
+            }
         }
+        apply(this)
     }
 
-    fun applyPalette() {
-        background = topRoundedSurface(palette.surface)
-        slidingPill.background = shellRoundedBg(palette.accentContainer, context.shellDp(22).toFloat())
+    private fun applyPalette() {
+        val ripple = ColorStateList.valueOf(palette.ripple)
+        for (holder in items) {
+            holder.item.background = RippleDrawable(ripple, holder.bg, null)
+        }
+        fabBg.setColor(palette.accent)
+        fab.background = RippleDrawable(ColorStateList.valueOf(0x33FFFFFF), fabBg, null)
+        fabIcon.setColorFilter(palette.onAccent)
         refreshSelection(animate = false, fromTab = null)
     }
 
-    private fun targetPillX(tab: ShellTab): Float? {
-        val totalW = barStage.width
-        if (totalW <= 0 || items.isEmpty()) return null
-        val idx = items.indexOfFirst { it.tab == tab }
-        if (idx < 0) return null
-        val slotW = totalW.toFloat() / items.size.toFloat()
-        return slotW * idx + (slotW - pillWidthPx) / 2f
+    private fun selectedButtonColor(): Int = blendWithWhite(palette.accent, 0.06f)
+
+    private fun blendWithWhite(color: Int, amount: Float): Int {
+        val r = (Color.red(color) * amount + 255f * (1f - amount)).toInt().coerceIn(0, 255)
+        val g = (Color.green(color) * amount + 255f * (1f - amount)).toInt().coerceIn(0, 255)
+        val b = (Color.blue(color) * amount + 255f * (1f - amount)).toInt().coerceIn(0, 255)
+        return Color.argb(255, r, g, b)
     }
 
-    private fun positionPillImmediate(tab: ShellTab) {
-        val tx = targetPillX(tab) ?: return
-        pillAnim?.cancel()
-        slidingPill.translationX = tx
-        slidingPill.scaleX = 1f
-        slidingPill.alpha = if (tab == ShellTab.PROFILE) 0.55f else 1f
+    private fun wobbleTab(tab: ShellTab) {
+        val holder = items.firstOrNull { it.tab == tab } ?: return
+        val target: View = holder.icon
+        wobbleAnim?.cancel()
+        target.rotation = 0f
+        target.scaleX = 1f
+        target.scaleY = 1f
+        val rot = ObjectAnimator.ofFloat(target, View.ROTATION, 0f, -10f, 8f, -5f, 3f, 0f).apply {
+            duration = 460L
+            interpolator = wobbleInterpolator
+        }
+        val sx = ObjectAnimator.ofFloat(target, View.SCALE_X, 1f, 1.14f, 0.95f, 1.05f, 1f).apply {
+            duration = 460L
+            interpolator = wobbleInterpolator
+        }
+        val sy = ObjectAnimator.ofFloat(target, View.SCALE_Y, 1f, 1.14f, 0.95f, 1.05f, 1f).apply {
+            duration = 460L
+            interpolator = wobbleInterpolator
+        }
+        wobbleAnim = AnimatorSet().apply {
+            playTogether(rot, sx, sy)
+            start()
+        }
     }
 
-    private fun animatePillTo(tab: ShellTab) {
-        val endX = targetPillX(tab)
-        if (endX == null) {
-            post { positionPillImmediate(tab) }
+    private fun animateBg(holder: ItemHolder, toColor: Int, delay: Long) {
+        holder.bgAnim?.cancel()
+        val from = holder.currentBgColor
+        if (from == toColor) {
+            holder.bg.setColor(toColor)
             return
         }
-        pillAnim?.cancel()
-        val moveX = ObjectAnimator.ofFloat(slidingPill, View.TRANSLATION_X, slidingPill.translationX, endX).apply {
+        holder.bgAnim = ValueAnimator.ofArgb(from, toColor).apply {
             duration = 260L
+            startDelay = delay
             interpolator = flowInterpolator
-        }
-        val stretch = ObjectAnimator.ofFloat(slidingPill, View.SCALE_X, 1f, 1.28f, 1f).apply {
-            duration = 260L
-            interpolator = flowInterpolator
-        }
-        val alphaAnim = ObjectAnimator.ofFloat(
-            slidingPill,
-            View.ALPHA,
-            slidingPill.alpha,
-            if (tab == ShellTab.PROFILE) 0.55f else 1f
-        ).apply {
-            duration = 220L
-        }
-        pillAnim = AnimatorSet().apply {
-            playTogether(moveX, stretch, alphaAnim)
+            addUpdateListener { anim ->
+                val c = anim.animatedValue as Int
+                holder.currentBgColor = c
+                holder.bg.setColor(c)
+            }
             start()
         }
     }
 
     private fun animateTint(holder: ItemHolder, fromColor: Int, toColor: Int, animate: Boolean) {
         if (!animate || fromColor == toColor) {
-            if (holder.tab != ShellTab.PROFILE) holder.icon.setColorFilter(toColor)
-            holder.label.setTextColor(toColor)
+            holder.icon.setColorFilter(toColor)
             return
         }
         ValueAnimator.ofArgb(fromColor, toColor).apply {
-            duration = 220L
+            duration = 240L
             interpolator = flowInterpolator
-            addUpdateListener { va ->
-                val c = va.animatedValue as Int
-                if (holder.tab != ShellTab.PROFILE) holder.icon.setColorFilter(c)
-                holder.label.setTextColor(c)
-            }
+            addUpdateListener { holder.icon.setColorFilter(it.animatedValue as Int) }
             start()
         }
     }
 
     private fun refreshSelection(animate: Boolean, fromTab: ShellTab?) {
-        val profileHolder = items.firstOrNull { it.tab == ShellTab.PROFILE }
-        profileHolder?.let { h ->
-            h.profileRing?.background = GoogleOneAvatarRingDrawable(
-                strokeWidthPx = context.shellDp(2).toFloat(),
-                gapBgColor = palette.surface
-            )
-            h.profileAvatar?.background = shellOvalBg(palette.surfaceAlt)
-            h.profileFallback?.setColorFilter(palette.textSecondary)
+        val selectedColor = palette.accent
+        val normalColor = palette.text
+        val selectedBg = selectedButtonColor()
+        val prevIndex = fromTab?.let { t -> items.indexOfFirst { it.tab == t } } ?: -1
+        for ((index, holder) in items.withIndex()) {
+            val selected = holder.tab == selectedTab
+            holder.icon.setImageResource(if (selected) holder.filledRes else holder.outlineRes)
+            val fromColor = if (selected || index == prevIndex) {
+                if (animate && !selected) selectedColor else normalColor
+            } else normalColor
+            animateTint(holder, fromColor, if (selected) selectedColor else normalColor, animate && (selected || index == prevIndex))
+            val targetBg = if (selected) selectedBg else Color.WHITE
+            if (!animate) {
+                holder.bgAnim?.cancel()
+                holder.bgAnim = null
+                holder.currentBgColor = targetBg
+                holder.bg.setColor(targetBg)
+            } else {
+                animateBg(holder, targetBg, if (selected && prevIndex >= 0) 60L else 0L)
+            }
         }
-        for (h in items) {
-            val selected = h.tab == selectedTab
-            val wasSelected = fromTab != null && h.tab == fromTab
-            val toColor = if (selected) palette.accent else palette.textSecondary
-            val fromColor = if (wasSelected) palette.accent else if (selected) palette.textSecondary else toColor
-            h.indicator.background = ColorDrawable(Color.TRANSPARENT)
-            animateTint(h, fromColor, toColor, animate && (selected || wasSelected))
-            h.label.typeface = if (selected) ShellFonts.bold(context) else ShellFonts.regular(context)
+    }
+
+    override fun onDetachedFromWindow() {
+        for (holder in items) {
+            holder.bgAnim?.cancel()
+            holder.bgAnim = null
         }
-        if (animate) {
-            animatePillTo(selectedTab)
-        } else {
-            post { positionPillImmediate(selectedTab) }
-        }
+        wobbleAnim?.cancel()
+        wobbleAnim = null
+        super.onDetachedFromWindow()
     }
 }

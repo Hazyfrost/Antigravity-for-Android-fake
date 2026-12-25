@@ -494,11 +494,30 @@
     return String(n);
   }
 
-  function limitFromUsage(usage) {
+  function limitFromUsage(usage, fallbackModelName) {
     if (!usage) { return 0; }
-    if (isPositiveInt(usage.maxTokens)) { return usage.maxTokens; }
-    if (isPositiveInt(usage.contextWindow)) { return usage.contextWindow; }
+    var max = pickNumber(usage, ['maxTokens', 'max_tokens', 'limit', 'contextWindow', 'context_window']);
+    if (isPositiveInt(max)) { return max; }
+    if (pickNumber(usage, ['currentTokens', 'current_tokens']) !== undefined) {
+      return inferModelWindow(usage.modelName || window.innerModel || fallbackModelName || '');
+    }
     return 0;
+  }
+
+  function postLiveUsage(state, usage, count, limit, pct, text) {
+    if (!window.agShellPort || typeof window.agShellPort.postMessage !== 'function') { return; }
+    try {
+      window.agShellPort.postMessage(JSON.stringify({
+        type: 'contextUsageLive',
+        conversationId: (state.target && state.target.conversationId) || (usage && usage.conversationId) || '',
+        modelName: (usage && usage.modelName) || window.innerModel ||
+          (state.target && state.target.modelName) || state.modelName || '',
+        currentTokens: count,
+        maxTokens: limit,
+        pct: pct,
+        text: text
+      }));
+    } catch (e) { /* noop */ }
   }
 
   function render(state) {
@@ -512,15 +531,15 @@
         var domEst = estimateDomUsage(target.conversationId, target.modelName);
         if (domEst) { usage = domEst; }
       }
-      var estimated = hasConversationId && !!(usage && usage.ok !== false && usage.source === 'estimated' &&
-        typeof usage.currentTokens === 'number' && isFinite(usage.currentTokens));
-      var official = hasConversationId && !!(usage && usage.ok !== false && usage.source === 'official' &&
-        typeof usage.currentTokens === 'number' && isFinite(usage.currentTokens));
+      var rawCurrent = usage && pickNumber(usage, ['currentTokens', 'current_tokens']);
+      var hasCurrent = typeof rawCurrent === 'number' && isFinite(rawCurrent);
+      var estimated = hasConversationId && !!(usage && usage.ok !== false && usage.source === 'estimated' && hasCurrent);
+      var official = hasConversationId && !!(usage && usage.ok !== false && usage.source === 'official' && hasCurrent);
       var live = estimated || official;
-      var count = live ? Math.max(0, Math.round(usage.currentTokens)) : 0;
-      var limit = live ? limitFromUsage(usage) : (!hasConversationId ? inferModelWindow(target.modelName) : 0);
+      var count = live ? Math.max(0, Math.round(rawCurrent)) : 0;
+      var limit = live ? limitFromUsage(usage, target.modelName) : (!hasConversationId ? inferModelWindow(target.modelName) : 0);
       var limitSource = usage && usage.limitSource ? usage.limitSource : (limit ? 'configured' : '');
-      var pct = (live && limit) ? Math.max(0, Math.min(100, count / limit * 100)) : (!hasConversationId ? 0 : null);
+      var pct = (live && limit) ? Math.round(Math.max(0, Math.min(100, count / limit * 100)) * 10) / 10 : (!hasConversationId ? 0 : null);
       var remaining = (live && limit) ? Math.max(0, limit - count) : null;
       var compacted = live && !!(usage && usage.compacted);
       var error = usage && usage.error ? String(usage.error) : '';
@@ -529,10 +548,10 @@
       if (live) {
         text = (estimated ? '~' : '') + compactNumber(count);
         if (limit) {
-          text += '/' + compactNumber(limit) + ' · ' +
-            (pct < 10 ? pct.toFixed(1) : String(Math.round(pct))) + '%';
+          text += '/' + compactNumber(limit) + ' · ' + pct.toFixed(1) + '%';
         }
         if (compacted) { text += ' · compacted'; }
+        postLiveUsage(state, usage, count, limit, pct, text);
       } else if (!hasConversationId) {
         text = '0%';
       } else {

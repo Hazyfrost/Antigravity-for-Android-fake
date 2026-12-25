@@ -321,7 +321,9 @@ def main() -> int:
     )
     parser.add_argument("--deep-link", default="")
     parser.add_argument("--session-id", default="")
+    parser.add_argument("--event", default="", help="Event type (takes precedence over --event-type)")
     parser.add_argument("--event-type", default="")
+    parser.add_argument("--url", default="", help="bridge_url for event=bridge_url_update")
     parser.add_argument("--service-account", default=None)
     parser.add_argument("--device-token", default=None)
     parser.add_argument("--dry-run", action="store_true", help="Print payload preview without sending")
@@ -332,6 +334,20 @@ def main() -> int:
         import presence
         print(json.dumps(presence.get_presence(), ensure_ascii=True))
         return 0
+    event = (args.event or args.event_type or "").strip()
+    extra_data: dict[str, str] = {}
+    if event == "bridge_url_update":
+        if not args.device_token:
+            legacy = legacy_device_token_path()
+            try:
+                legacy_has_token = bool(legacy.is_file() and legacy.read_text(encoding="utf-8", errors="ignore").strip())
+            except OSError:
+                legacy_has_token = False
+            if not load_registry() and not legacy_has_token:
+                print(json.dumps({"ok": False, "code": "NO_REGISTERED_DEVICE", "error": "NO_REGISTERED_DEVICE"}, ensure_ascii=True))
+                return 1
+        import time
+        extra_data = {"bridge_url": str(args.url or "").strip(), "ts": str(int(time.time()))}
     try:
         result = push(
             title=args.title,
@@ -339,7 +355,8 @@ def main() -> int:
             using_pc=_parse_bool_choice(args.using_pc),
             deep_link=args.deep_link,
             session_id=args.session_id,
-            event_type=args.event_type,
+            extra_data=extra_data,
+            event_type=event,
             service_account=args.service_account,
             device_token=args.device_token,
             dry_run=args.dry_run,

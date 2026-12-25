@@ -4,10 +4,12 @@ import android.app.Application
 import android.content.pm.ApplicationInfo
 import android.util.Log
 import android.webkit.WebView
+import androidx.appcompat.app.AppCompatDelegate
 
 class AntigravityApp : Application() {
 
     override fun onCreate() {
+        AppCompatDelegate.setDefaultNightMode(AppCompatDelegate.MODE_NIGHT_NO)
         super.onCreate()
         if ((applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
             try {

@@ -170,19 +170,23 @@ class TerminalActivity : AppCompatActivity() {
         TerminalGate.revoke()
 
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        nightTheme = (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) ==
-            Configuration.UI_MODE_NIGHT_YES
-        bgColor = if (nightTheme) 0xFF131822.toInt() else 0xFFEBF3FF.toInt()
-        panelColor = if (nightTheme) 0xFF1C2434.toInt() else 0xFFFFFFFF.toInt()
-        textColor = if (nightTheme) 0xFFE6EDF7.toInt() else 0xFF17212E.toInt()
-        mutedColor = if (nightTheme) 0xFF8DA2BF.toInt() else 0xFF52647C.toInt()
-        secondaryBg = if (nightTheme) 0xFF28354A.toInt() else 0xFFDCEAFF.toInt()
+        nightTheme = false
+        bgColor = 0xFFEBF3FF.toInt()
+        panelColor = 0xFFFFFFFF.toInt()
+        textColor = 0xFF17212E.toInt()
+        mutedColor = 0xFF52647C.toInt()
+        secondaryBg = 0xFFDCEAFF.toInt()
 
         window.statusBarColor = Color.TRANSPARENT
         window.navigationBarColor = Color.TRANSPARENT
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
+        window.decorView.setBackgroundColor(bgColor)
         WindowInsetsControllerCompat(window, window.decorView).apply {
-            isAppearanceLightStatusBars = !nightTheme
-            isAppearanceLightNavigationBars = !nightTheme
+            isAppearanceLightStatusBars = true
+            isAppearanceLightNavigationBars = true
         }
 
         root = FrameLayout(this).apply {
@@ -948,7 +952,7 @@ class TerminalActivity : AppCompatActivity() {
     }
 
     private fun showSessionDialog(items: List<SessionItem>) {
-        val palette = ShellPalette.of(true)
+        val palette = ShellPalette.of(false)
         if (items.isEmpty()) {
             ShellDialog.showConfirm(
                 context = this,

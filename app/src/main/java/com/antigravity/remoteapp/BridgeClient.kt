@@ -34,8 +34,12 @@ object BridgeClient {
     private const val READ_TIMEOUT_MS = 6000
     private const val SSE_READ_TIMEOUT_MS = 25_000
     private const val MAX_RESPONSE_CHARS = 3 * 1024 * 1024
-    private const val CONTEXT_CACHE_TTL_MS = 3500L
+    const val TEXT_INLINE_MAX_BYTES = 1_048_576L
+    const val IMAGE_INLINE_MAX_BYTES = 10_485_760L
+    const val DOWNLOAD_MAX_BYTES = 64L * 1024L * 1024L
+    private const val CONTEXT_CACHE_TTL_MS = 1200L
     private const val CONTEXT_CACHE_MAX = 24
+    private const val MODELS_CACHE_TTL_MS = 60_000L
 
     private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val executor = ThreadPoolExecutor(
@@ -209,6 +213,158 @@ object BridgeClient {
         synchronized(cacheLock) { contextCache.clear() }
     }
 
+    private fun postAsync(
+        context: Context,
+        method: String,
+        path: String,
+        query: Map<String, String> = emptyMap(),
+        body: JSONObject? = null,
+        onResult: (String?) -> Unit
+    ) {
+        try {
+            executor.execute {
+                val out = try {
+                    execute(context, method, path, query, body, READ_TIMEOUT_MS).toString()
+                } catch (e: BridgeException) {
+                    errorJson("", e.code)
+                } catch (e: Exception) {
+                    Log.d(TAG, "Async request failed: ${e.javaClass.simpleName}")
+                    "{\"ok\":false,\"error\":\"network\"}"
+                }
+                mainHandler.post { onResult(out) }
+            }
+        } catch (e: RejectedExecutionException) {
+            mainHandler.post { onResult(errorJson("", "busy")) }
+        }
+    }
+
+    fun requestCommands(context: Context, onResult: (String?) -> Unit) {
+        postAsync(context, "GET", "/commands", onResult = onResult)
+    }
+
+    fun requestMentions(context: Context, onResult: (String?) -> Unit) {
+        postAsync(context, "GET", "/mentions", onResult = onResult)
+    }
+
+    fun requestRecentFiles(
+        context: Context,
+        conversationId: String?,
+        limit: Int = 50,
+        onResult: (String?) -> Unit
+    ) {
+        val query = LinkedHashMap<String, String>()
+        if (!conversationId.isNullOrBlank()) query["conversation_id"] = conversationId
+        query["limit"] = limit.toString()
+        postAsync(context, "GET", "/files/recent", query, onResult = onResult)
+    }
+
+    fun requestSessionTree(
+        context: Context,
+        conversationId: String?,
+        path: String?,
+        cwd: String?,
+        onResult: (String?) -> Unit
+    ) {
+        val query = LinkedHashMap<String, String>()
+        if (!conversationId.isNullOrBlank()) query["conversation_id"] = conversationId
+        if (!path.isNullOrBlank()) query["path"] = path
+        if (!cwd.isNullOrBlank()) query["cwd"] = cwd
+        postAsync(context, "GET", "/session/tree", query, onResult = onResult)
+    }
+
+    fun requestSubagents(
+        context: Context,
+        conversationId: String?,
+        limit: Int = 30,
+        onResult: (String?) -> Unit
+    ) {
+        val query = LinkedHashMap<String, String>()
+        if (!conversationId.isNullOrBlank()) query["conversation_id"] = conversationId
+        query["limit"] = limit.toString()
+        postAsync(context, "GET", "/subagents", query, onResult = onResult)
+    }
+
+    fun requestSubagentDetail(context: Context, id: String, onResult: (String?) -> Unit) {
+        postAsync(context, "GET", "/subagents/detail", mapOf("id" to id), onResult = onResult)
+    }
+
+    fun requestStopSubagent(context: Context, id: String, onResult: (String?) -> Unit) {
+        postAsync(context, "POST", "/subagents/stop", body = JSONObject().put("id", id), onResult = onResult)
+    }
+
+    fun requestSessionInsights(context: Context, conversationId: String?, onResult: (String?) -> Unit) {
+        val query = LinkedHashMap<String, String>()
+        if (!conversationId.isNullOrBlank()) query["conversation_id"] = conversationId
+        postAsync(context, "GET", "/session/insights", query, onResult = onResult)
+    }
+
+    fun requestModels(context: Context, callback: (String?) -> Unit) {
+        requestCached(context, "/models", MODELS_CACHE_TTL_MS, "Models", callback)
+    }
+
+    fun requestUsage(context: Context, callback: (String?) -> Unit) {
+        requestCached(context, "/usage", 0L, "Usage", callback)
+    }
+
+    private fun requestCached(
+        context: Context,
+        path: String,
+        ttlMs: Long,
+        label: String,
+        callback: (String?) -> Unit
+    ) {
+        val app = context.applicationContext
+        val base: String
+        val token: String
+        try {
+            base = normalizeBaseUrl(AppPrefs.bridgeUrl(app), AppPrefs.isAllowPrivateHttp(app))
+            token = requireToken(app)
+        } catch (e: BridgeException) {
+            mainHandler.post { callback(errorJson("", e.code)) }
+            return
+        }
+
+        val cacheKey = "$base\n$path"
+        if (ttlMs > 0L) {
+            val cached = synchronized(cacheLock) {
+                val entry = contextCache[cacheKey]
+                if (entry != null && SystemClock.elapsedRealtime() - entry.at < ttlMs) entry.json else null
+            }
+            if (cached != null) {
+                mainHandler.post { callback(cached) }
+                return
+            }
+        }
+
+        try {
+            executor.execute {
+                val result = try {
+                    val obj = requestJson(base, token, "GET", path, emptyMap(), null, READ_TIMEOUT_MS)
+                    obj.put("ok", true)
+                    val out = obj.toString()
+                    if (ttlMs > 0L) {
+                        synchronized(cacheLock) {
+                            contextCache[cacheKey] = CacheEntry(SystemClock.elapsedRealtime(), out)
+                            while (contextCache.size > CONTEXT_CACHE_MAX) {
+                                val oldest = contextCache.keys.firstOrNull() ?: break
+                                contextCache.remove(oldest)
+                            }
+                        }
+                    }
+                    out
+                } catch (e: BridgeException) {
+                    errorJson("", e.code)
+                } catch (e: Exception) {
+                    Log.d(TAG, "$label fetch failed: ${e.javaClass.simpleName}")
+                    errorJson("", "unavailable")
+                }
+                mainHandler.post { callback(result) }
+            }
+        } catch (e: RejectedExecutionException) {
+            mainHandler.post { callback(errorJson("", "busy")) }
+        }
+    }
+
     // ---- Health / diagnostics / FCM sync / status --------------------------
 
     fun checkHealth(context: Context): JSONObject {
@@ -254,6 +410,95 @@ object BridgeClient {
     fun fetchRecentConversation(context: Context, conversationId: String, limit: Int = 30): JSONObject {
         val query = mapOf("conversationId" to conversationId, "limit" to limit.coerceIn(1, 50).toString())
         return execute(context, "GET", "/conversation/recent", query, null, READ_TIMEOUT_MS)
+    }
+
+    fun fetchFileStat(
+        context: Context,
+        path: String,
+        cwd: String = "",
+        conversationId: String? = null
+    ): JSONObject {
+        val query = LinkedHashMap<String, String>()
+        query["path"] = path
+        if (cwd.isNotBlank()) query["cwd"] = cwd
+        if (!conversationId.isNullOrBlank()) query["conversation_id"] = conversationId
+        return execute(context, "GET", "/file/stat", query, null, 8_000)
+    }
+
+    fun fetchFileBytes(
+        context: Context,
+        path: String,
+        cwd: String = "",
+        conversationId: String? = null,
+        maxBytes: Int = DOWNLOAD_MAX_BYTES.toInt(),
+        readTimeoutMs: Int = 20_000
+    ): ByteArray {
+        val app = context.applicationContext
+        val base = normalizeBaseUrl(AppPrefs.bridgeUrl(app), AppPrefs.isAllowPrivateHttp(app))
+        val token = requireToken(app)
+        assertCleartextHostAllowed(base)
+        val query = LinkedHashMap<String, String>()
+        query["path"] = path
+        if (cwd.isNotBlank()) query["cwd"] = cwd
+        if (!conversationId.isNullOrBlank()) query["conversation_id"] = conversationId
+        val urlString = buildUrl(base, "/file/read", query)
+        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = readTimeoutMs
+            requestMethod = "GET"
+            instanceFollowRedirects = false
+            useCaches = false
+            setRequestProperty("Accept", "*/*")
+            setRequestProperty("X-Bridge-Token", token)
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                val errText = try {
+                    conn.errorStream?.bufferedReader(Charsets.UTF_8)?.use { it.readText().take(400) } ?: ""
+                } catch (_: Exception) {
+                    ""
+                }
+                val serverMsg = try {
+                    JSONObject(errText).optString("error", "")
+                } catch (_: Exception) {
+                    ""
+                }
+                val detail = "HTTP $code $serverMsg".trim()
+                throw when (code) {
+                    401, 403 -> BridgeException("unauthorized", detail)
+                    404, 405 -> BridgeException("unsupported", detail)
+                    413 -> BridgeException("too_large", detail)
+                    429 -> BridgeException("busy", detail)
+                    else -> BridgeException("server", detail)
+                }
+            }
+            val contentLength = try { conn.contentLengthLong } catch (_: Exception) { -1L }
+            if (contentLength > maxBytes.toLong()) {
+                throw BridgeException("too_large", "file too large")
+            }
+            val out = java.io.ByteArrayOutputStream()
+            conn.inputStream.use { input ->
+                val buf = ByteArray(16 * 1024)
+                var total = 0
+                while (true) {
+                    val n = input.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > maxBytes) throw BridgeException("too_large", "file too large")
+                    out.write(buf, 0, n)
+                }
+            }
+            return out.toByteArray()
+        } catch (e: BridgeException) {
+            throw e
+        } catch (e: IOException) {
+            throw BridgeException("offline", e.message ?: "offline")
+        } catch (e: Exception) {
+            throw BridgeException("offline", e.javaClass.simpleName)
+        } finally {
+            try { conn.disconnect() } catch (_: Exception) {}
+        }
     }
 
     fun exchangePairCode(

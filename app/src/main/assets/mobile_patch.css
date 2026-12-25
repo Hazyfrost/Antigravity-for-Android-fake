@@ -10,6 +10,10 @@
  * padding here as well — doing so caused double padding and misaligned corners.
  */
 
+:root, html, body {
+  color-scheme: light only !important;
+}
+
 /* ---- Viewport containment ----------------------------------------------- */
 html, body {
   max-width: 100%;
@@ -109,13 +113,6 @@ input {
   max-width: 200px;
 }
 
-@media (prefers-color-scheme: dark) {
-  .ag-context-pill {
-    background: #282A2C;
-    color: #C4C7C5;
-  }
-}
-
 .ag-context-pill:active {
   opacity: 1;
 }
@@ -139,12 +136,6 @@ input {
 
 .ag-context-pill.ag-ctx-warn {
   color: #d97706;
-}
-
-@media (prefers-color-scheme: dark) {
-  .ag-context-pill.ag-ctx-warn {
-    color: #fbbf24;
-  }
 }
 
 [data-agy-context-toolbar] {
@@ -190,9 +181,15 @@ html:not([data-ag-tab="plain"]) [data-testid="mobile-open-settings"],
 html:not([data-ag-tab="plain"]) [data-testid="mobile-reload-app"],
 html:not([data-ag-tab="plain"]) [data-testid="mobile-avatar-spacer"],
 html:not([data-ag-tab="plain"]) a[aria-label*="Google Account"],
-html[data-ag-shell="1"]:not([data-ag-tab="plain"]) [data-ag-shell-hide="1"],
-html[data-ag-shell="1"]:not([data-ag-tab="plain"]) [data-ag-shell-sidebar="1"] {
+html[data-ag-shell="1"]:not([data-ag-tab="plain"]) [data-ag-shell-hide="1"] {
   display: none !important;
+}
+
+/* Keep sidebar in layout (not display:none) so shell harvest can still measure it. */
+html[data-ag-shell="1"]:not([data-ag-tab="plain"]) [data-ag-shell-sidebar="1"] {
+  visibility: hidden !important;
+  opacity: 0.001 !important;
+  pointer-events: none !important;
 }
 
 html[data-ag-connecting="1"]:not([data-ag-tab="plain"]),
@@ -204,13 +201,6 @@ html[data-ag-connecting="1"]:not([data-ag-tab="plain"]) body > * {
   opacity: 0 !important;
   visibility: hidden !important;
   pointer-events: none !important;
-}
-
-@media (prefers-color-scheme: dark) {
-  html[data-ag-connecting="1"]:not([data-ag-tab="plain"]),
-  html[data-ag-connecting="1"]:not([data-ag-tab="plain"]) body {
-    background: #131314 !important;
-  }
 }
 
 /* Small bottom breathing room on shell tabs. The native container already
@@ -248,21 +238,6 @@ html[data-ag-tab="settings"] body {
   width: 68px;
   height: auto;
   display: block;
-}
-
-@media (prefers-color-scheme: dark) {
-  #ag-shell-welcome {
-    color: #E3E3E3;
-    background: #131314;
-  }
-}
-
-html[data-theme="dark"] #ag-shell-welcome,
-html.dark #ag-shell-welcome,
-body.dark #ag-shell-welcome,
-[data-theme="dark"] #ag-shell-welcome {
-  color: #E3E3E3;
-  background: #131314;
 }
 
 html:not([data-ag-tab="newchat"]) #ag-shell-welcome {
@@ -350,37 +325,6 @@ html[data-ag-tab="conversation"] [data-testid="agent-input-box"] [data-testid="s
   transform: scale(1.35) rotate(-90deg) !important;
 }
 
-@media (prefers-color-scheme: dark) {
-  html[data-ag-tab="newchat"] [data-testid="agent-input-box"],
-  html[data-ag-tab="conversation"] [data-testid="agent-input-box"] {
-    background: #1E1F20 !important;
-    border-color: rgba(255, 255, 255, 0.12) !important;
-    box-shadow: 0 2px 12px rgba(0, 0, 0, 0.35) !important;
-  }
-
-  html[data-ag-tab="newchat"] :has(> [data-testid="agent-input-box"]),
-  html[data-ag-tab="conversation"] :has(> [data-testid="agent-input-box"]) {
-    background: linear-gradient(
-      to top,
-      rgba(66, 158, 255, 0.44) 0%,
-      rgba(96, 178, 255, 0.20) 48%,
-      rgba(96, 178, 255, 0) 100%
-    ) !important;
-  }
-
-  html[data-ag-tab="newchat"] [data-testid="agent-input-box"] [data-testid="send-button"],
-  html[data-ag-tab="conversation"] [data-testid="agent-input-box"] [data-testid="send-button"] {
-    background: #274B78 !important;
-    color: #D3E3FD !important;
-  }
-
-  html[data-ag-tab="newchat"] [data-testid="agent-input-box"] [data-testid="send-button"] svg,
-  html[data-ag-tab="conversation"] [data-testid="agent-input-box"] [data-testid="send-button"] svg {
-    color: #D3E3FD !important;
-    stroke: #D3E3FD !important;
-  }
-}
-
 /* Let messages scroll cleanly underneath the translucent 132dp fading top bar. */
 html[data-ag-tab="conversation"] [data-testid="mobile-title-bar"],
 html[data-ag-tab="conversation"] button[aria-label="Scroll to Top" i],
@@ -393,7 +337,7 @@ html[data-ag-tab="conversation"] [data-testid="conversation-view"] {
 }
 
 html[data-ag-tab="conversation"] [data-testid="autoscroll-viewport"] {
-  padding-top: 72px !important;
+  padding-top: 0 !important;
 }
 
 /* Controls moved to the native top bar stay mounted for React popovers/clicks but visually hidden. */
@@ -446,4 +390,323 @@ html[data-ag-tab="settings"] [data-testid="bottom-sheet"] {
   width: 24px;
   height: 24px;
   flex: 0 0 24px;
+}
+
+/* Static first-frame hide rules (before data-ag-tab / data-ag-shell are set, and on
+   conversation/newchat): keep the input box in layout with a non-zero rect so shell
+   send helpers can still find, measure and click its editor/buttons, while moving its
+   parent and grandparent containers offscreen. */
+html:not([data-ag-tab]) [data-testid="agent-input-box"],
+html[data-ag-tab="conversation"] [data-testid="agent-input-box"],
+html[data-ag-tab="newchat"] [data-testid="agent-input-box"] {
+  opacity: 0.001 !important;
+  pointer-events: none !important;
+}
+
+html:not([data-ag-tab]) :not(html):not(body):not(main):not(#main-content):not(ga-root):not(ga-remote-agents):has(> [data-testid="agent-input-box"]),
+html[data-ag-tab="conversation"] :not(html):not(body):not(main):not(#main-content):not(ga-root):not(ga-remote-agents):has(> [data-testid="agent-input-box"]),
+html[data-ag-tab="newchat"] :not(html):not(body):not(main):not(#main-content):not(ga-root):not(ga-remote-agents):has(> [data-testid="agent-input-box"]),
+html:not([data-ag-tab]) :not(html):not(body):not(main):not(#main-content):not(ga-root):not(ga-remote-agents):has(> * > [data-testid="agent-input-box"]),
+html[data-ag-tab="conversation"] :not(html):not(body):not(main):not(#main-content):not(ga-root):not(ga-remote-agents):has(> * > [data-testid="agent-input-box"]),
+html[data-ag-tab="newchat"] :not(html):not(body):not(main):not(#main-content):not(ga-root):not(ga-remote-agents):has(> * > [data-testid="agent-input-box"]) {
+  position: fixed !important;
+  left: -200vw !important;
+  top: 0 !important;
+  width: 100vw !important;
+  max-width: 100vw !important;
+  height: auto !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  opacity: 0.001 !important;
+  pointer-events: none !important;
+  z-index: -100 !important;
+}
+
+/* Static first-frame sidebar hide; visibility preserves layout for harvest. */
+html:not([data-ag-tab]) [data-testid="conversation-list-sidebar"],
+html:not([data-ag-tab]) [data-ag-shell-sidebar="1"],
+html[data-ag-tab="conversation"] [data-testid="conversation-list-sidebar"],
+html[data-ag-tab="conversation"] [data-ag-shell-sidebar="1"],
+html[data-ag-tab="newchat"] [data-testid="conversation-list-sidebar"],
+html[data-ag-tab="newchat"] [data-ag-shell-sidebar="1"] {
+  visibility: hidden !important;
+  opacity: 0.001 !important;
+  pointer-events: none !important;
+}
+
+html:not([data-ag-tab]),
+html:not([data-ag-tab]) body {
+  background: #FFFFFF !important;
+}
+
+/* Stage 2: conversation messages are rendered by the real webpage inside the native
+   conversation card (native top bar + native composer stay). Hide the webpage's own
+   composer offscreen without display:none so existing shell send helpers still find,
+   measure and click its editor/buttons. */
+html[data-ag-tab="conversation"] [data-ag-web-composer-root="1"],
+html[data-ag-tab="newchat"] [data-ag-web-composer-root="1"] {
+  position: fixed !important;
+  left: -200vw !important;
+  top: 0 !important;
+  width: 100vw !important;
+  max-width: 100vw !important;
+  height: auto !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  opacity: 0.001 !important;
+  pointer-events: none !important;
+  z-index: -100 !important;
+}
+
+/* Match the app-white background in the conversation/newchat web message viewport. */
+html[data-ag-tab="conversation"],
+html[data-ag-tab="conversation"] body,
+html[data-ag-tab="newchat"],
+html[data-ag-tab="newchat"] body,
+html[data-ag-tab="conversation"] ga-root,
+html[data-ag-tab="newchat"] ga-root,
+html[data-ag-tab="conversation"] #main-content,
+html[data-ag-tab="newchat"] #main-content,
+html[data-ag-tab="conversation"] ga-remote-agents,
+html[data-ag-tab="newchat"] ga-remote-agents,
+html[data-ag-tab="conversation"] ga-remote-agents > div,
+html[data-ag-tab="newchat"] ga-remote-agents > div {
+  background: #FFFFFF !important;
+}
+
+/* Task C1: permanently disable web selector triggers and popup menus.
+   opacity 0.0001 stays nonzero for programmatic DOM reads/clicks but is visually invisible.
+   Scoped to conversation/newchat only so Plugins/Automations/Settings popups remain usable. */
+html[data-ag-tab="newchat"] [data-testid="model-selector-trigger"],
+html[data-ag-tab="conversation"] [data-testid="model-selector-trigger"],
+html[data-ag-tab="newchat"] [data-testid="location-selector-trigger"],
+html[data-ag-tab="conversation"] [data-testid="location-selector-trigger"],
+html[data-ag-tab="newchat"] [data-testid="project-selector-trigger"],
+html[data-ag-tab="conversation"] [data-testid="project-selector-trigger"],
+html[data-ag-tab="newchat"] [data-testid="branch-selector-trigger"],
+html[data-ag-tab="conversation"] [data-testid="branch-selector-trigger"],
+html[data-ag-tab="newchat"] [data-testid*="selector-trigger"],
+html[data-ag-tab="conversation"] [data-testid*="selector-trigger"],
+html[data-ag-tab="newchat"] [data-ag-moved-to-topbar="1"]:not(.ag-context-pill),
+html[data-ag-tab="conversation"] [data-ag-moved-to-topbar="1"]:not(.ag-context-pill) {
+  opacity: 0.0001 !important;
+  pointer-events: none !important;
+  transition: none !important;
+  animation: none !important;
+}
+
+html[data-ag-tab="newchat"] [data-testid="model-selector-panel"],
+html[data-ag-tab="conversation"] [data-testid="model-selector-panel"],
+html[data-ag-tab="newchat"] [data-testid*="model-menu"],
+html[data-ag-tab="conversation"] [data-testid*="model-menu"],
+html[data-ag-tab="newchat"] [data-testid*="location-menu"],
+html[data-ag-tab="conversation"] [data-testid*="location-menu"],
+html[data-ag-tab="newchat"] [data-testid*="project-menu"],
+html[data-ag-tab="conversation"] [data-testid*="project-menu"],
+html[data-ag-tab="newchat"] [data-testid*="branch-menu"],
+html[data-ag-tab="conversation"] [data-testid*="branch-menu"],
+html[data-ag-tab="newchat"] [data-testid*="location-selector"]:not([data-testid="location-selector-trigger"]),
+html[data-ag-tab="conversation"] [data-testid*="location-selector"]:not([data-testid="location-selector-trigger"]),
+html[data-ag-tab="newchat"] [data-testid*="project-selector"]:not([data-testid="project-selector-trigger"]),
+html[data-ag-tab="conversation"] [data-testid*="project-selector"]:not([data-testid="project-selector-trigger"]),
+html[data-ag-tab="newchat"] [data-testid*="branch-selector"]:not([data-testid="branch-selector-trigger"]),
+html[data-ag-tab="conversation"] [data-testid*="branch-selector"]:not([data-testid="branch-selector-trigger"]),
+html[data-ag-tab="newchat"] [data-testid="location-cloud"],
+html[data-ag-tab="conversation"] [data-testid="location-cloud"],
+html[data-ag-tab="newchat"] [data-testid="location-local"],
+html[data-ag-tab="conversation"] [data-testid="location-local"],
+html[data-ag-tab="newchat"] [data-testid="location-remote"],
+html[data-ag-tab="conversation"] [data-testid="location-remote"],
+html[data-ag-tab="newchat"] [data-testid="location-this"],
+html[data-ag-tab="conversation"] [data-testid="location-this"],
+html[data-ag-tab="newchat"] [data-testid="location-this-computer"],
+html[data-ag-tab="conversation"] [data-testid="location-this-computer"],
+html[data-ag-tab="newchat"] [data-testid="location-machine"],
+html[data-ag-tab="conversation"] [data-testid="location-machine"],
+html[data-ag-tab="newchat"] [data-testid*="location-selector-peer-list"],
+html[data-ag-tab="conversation"] [data-testid*="location-selector-peer-list"] {
+  opacity: 0.0001 !important;
+  pointer-events: none !important;
+  transition: none !important;
+  animation: none !important;
+  visibility: visible !important;
+}
+
+html[data-ag-tab="newchat"] [role="dialog"]:has([data-testid="location-cloud"]),
+html[data-ag-tab="conversation"] [role="dialog"]:has([data-testid="location-cloud"]),
+html[data-ag-tab="newchat"] [role="dialog"]:has([data-testid="location-local"]),
+html[data-ag-tab="conversation"] [role="dialog"]:has([data-testid="location-local"]),
+html[data-ag-tab="newchat"] [role="dialog"]:has([data-testid="location-this"]),
+html[data-ag-tab="conversation"] [role="dialog"]:has([data-testid="location-this"]) {
+  opacity: 0.0001 !important;
+  pointer-events: none !important;
+  transition: none !important;
+  animation: none !important;
+  visibility: visible !important;
+}
+
+
+/* Conversation entry uses only the native white mask + Antigravity icon animation.
+   Never show the web rotating "Loading older messages..." pill. */
+[data-testid="load-more-status-pill"] {
+  display: none !important;
+  visibility: hidden !important;
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+/* REQ-077: Plugins tab renders the real official webpage; harmonize surface, cards, and controls with the app UI. */
+html[data-ag-tab="plugins"],
+html[data-ag-tab="plugins"] body {
+  background: #FFFFFF !important;
+  color: #1F1F1F !important;
+}
+html[data-ag-tab="plugins"] main,
+html[data-ag-tab="plugins"] [role="main"],
+html[data-ag-tab="plugins"] #main-content {
+  background: #FFFFFF !important;
+  box-shadow: none !important;
+}
+html[data-ag-tab="plugins"] [data-testid="customizations_search_input"] {
+  border-radius: 14px !important;
+  border: 1px solid rgba(31, 31, 31, 0.10) !important;
+  background-color: #F6F7F9 !important;
+  box-shadow: none !important;
+}
+html[data-ag-tab="plugins"] [data-testid="customizations_tab_toggle_button"] {
+  border-radius: 999px !important;
+}
+html[data-ag-tab="plugins"] main :is(article, [role="listitem"], [data-testid*="plugin"], [data-testid*="customization"], [data-testid*="skill"]) {
+  border-radius: 22px !important;
+  border-color: rgba(31, 31, 31, 0.08) !important;
+  background-color: #FFFFFF !important;
+}
+html[data-ag-tab="plugins"] main :is(button, [role="button"]) {
+  border-radius: 18px !important;
+}
+
+/* REQ-077: use the bundled app typeface on Plugins while preserving icon fonts. */
+@font-face {
+  font-family: "AgGeminiSans";
+  src: url("https://appassets.androidplatform.net/assets/fonts/gemini_sans.ttf") format("truetype");
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+html[data-ag-tab="plugins"],
+html[data-ag-tab="plugins"] body,
+html[data-ag-tab="plugins"] button,
+html[data-ag-tab="plugins"] input,
+html[data-ag-tab="plugins"] textarea,
+html[data-ag-tab="plugins"] select,
+html[data-ag-tab="plugins"] a,
+html[data-ag-tab="plugins"] label,
+html[data-ag-tab="plugins"] p,
+html[data-ag-tab="plugins"] li,
+html[data-ag-tab="plugins"] h1,
+html[data-ag-tab="plugins"] h2,
+html[data-ag-tab="plugins"] h3,
+html[data-ag-tab="plugins"] h4,
+html[data-ag-tab="plugins"] h5,
+html[data-ag-tab="plugins"] h6,
+html[data-ag-tab="plugins"] div,
+html[data-ag-tab="plugins"] [role="button"],
+html[data-ag-tab="plugins"] [role="menuitem"],
+html[data-ag-tab="plugins"] [role="option"],
+html[data-ag-tab="plugins"] span:not(.google-symbols):not(.material-symbols-outlined):not(.material-symbols-rounded):not(.material-icons):not([class*="symbols"]):not([class*="icon"]) {
+  font-family: "AgGeminiSans", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  -webkit-font-smoothing: antialiased;
+}
+html[data-ag-tab="plugins"] :is(.google-symbols, .material-symbols-outlined, .material-symbols-rounded, .material-icons, [class*="symbols"]) {
+  font-family: "Material Symbols Outlined", "Material Symbols Rounded", "Material Icons", "Google Symbols", sans-serif !important;
+}
+html[data-ag-tab="plugins"] main,
+html[data-ag-tab="plugins"] [role="main"] {
+  padding-bottom: 32px !important;
+}
+html[data-ag-tab="plugins"] main :is(article, [role="listitem"], [data-testid*="plugin"], [data-testid*="customization"], [data-testid*="skill"]) {
+  border-radius: 22px !important;
+  border: 1px solid rgba(31, 31, 31, 0.08) !important;
+  background-color: #FFFFFF !important;
+  box-shadow: none !important;
+}
+html[data-ag-tab="plugins"] main :is(button, [role="button"]) {
+  border-radius: 18px !important;
+  font-weight: 500 !important;
+  letter-spacing: 0 !important;
+}
+html[data-ag-tab="plugins"] main :is(input, textarea, [contenteditable="true"]) {
+  border-radius: 14px !important;
+  border: 1px solid rgba(31, 31, 31, 0.10) !important;
+  background-color: #F6F7F9 !important;
+  box-shadow: none !important;
+}
+html[data-ag-tab="plugins"] :is([role="dialog"], [role="menu"], [data-radix-popper-content-wrapper] > *) {
+  border-radius: 22px !important;
+  border: 1px solid rgba(31, 31, 31, 0.08) !important;
+  background-color: #FFFFFF !important;
+  box-shadow: 0 12px 32px rgba(31, 31, 31, 0.14) !important;
+}
+
+/* REQ-078: Plugins keeps the official page but hides the official location popup;
+   JS harvests its rows and Android shows an identical native dialog instead. */
+html[data-ag-tab="plugins"] [data-testid="location-cloud"],
+html[data-ag-tab="plugins"] [data-testid="location-remote"],
+html[data-ag-tab="plugins"] [data-testid="location-this"],
+html[data-ag-tab="plugins"] [data-testid="location-this-computer"],
+html[data-ag-tab="plugins"] [data-testid="location-local"],
+html[data-ag-tab="plugins"] [data-testid="location-machine"],
+html[data-ag-tab="plugins"] [data-testid="location-ssh"],
+html[data-ag-tab="plugins"] [data-testid="location-selector-peer-list"],
+html[data-ag-tab="plugins"] [data-testid="location-selector-popover"],
+html[data-ag-tab="plugins"] [data-testid="location-selector-content"],
+html[data-ag-tab="plugins"] [data-testid="location-selector-menu"],
+html[data-ag-tab="plugins"] [role="menu"]:has([data-testid="location-cloud"], [data-testid="location-remote"], [data-testid="location-this"], [data-testid="location-local"], [data-testid="location-machine"], [data-testid="location-ssh"], [data-testid="location-selector-peer-list"]),
+html[data-ag-tab="plugins"] [role="dialog"]:has([data-testid="location-cloud"], [data-testid="location-remote"], [data-testid="location-this"], [data-testid="location-local"], [data-testid="location-machine"], [data-testid="location-ssh"], [data-testid="location-selector-peer-list"]),
+html[data-ag-tab="plugins"] [role="listbox"]:has([data-testid="location-cloud"], [data-testid="location-remote"], [data-testid="location-this"], [data-testid="location-local"], [data-testid="location-machine"], [data-testid="location-ssh"]),
+html[data-ag-tab="plugins"] [data-radix-popper-content-wrapper]:has([data-testid="location-cloud"], [data-testid="location-remote"], [data-testid="location-this"], [data-testid="location-local"], [data-testid="location-machine"], [data-testid="location-ssh"], [data-testid="location-selector-peer-list"]),
+html[data-ag-tab="plugins"] body > div:has(> [role="menu"]:has([data-testid="location-cloud"], [data-testid="location-remote"], [data-testid="location-this"], [data-testid="location-local"], [data-testid="location-machine"], [data-testid="location-ssh"])),
+html[data-ag-tab="plugins"] body > div:has(> [data-radix-popper-content-wrapper]:has([data-testid="location-cloud"], [data-testid="location-remote"], [data-testid="location-this"], [data-testid="location-local"], [data-testid="location-machine"], [data-testid="location-ssh"])) {
+  opacity: 0.0001 !important;
+  pointer-events: none !important;
+  visibility: visible !important;
+  transition: none !important;
+  animation: none !important;
+}
+
+/* v2.43.1: keep top banners clear of chatTopBar */
+html[data-ag-tab="conversation"] [data-testid="workspace-trust-restricted-banner"],
+html[data-ag-tab="conversation"] [data-testid="workspace-mismatch-banner"],
+html[data-ag-tab="conversation"] [data-testid="archived-chat-banner"],
+html[data-ag-tab="conversation"] [data-testid="fork-banner-deleted-parent"],
+html[data-ag-tab="conversation"] [data-testid="rc-pairing-expired-banner"],
+html[data-ag-tab="conversation"] [data-testid="preview-slow-guard-banner"],
+html[data-ag-tab="conversation"] [data-testid="jetbox-service-announcement-banner"] {
+  margin-top: 64px !important;
+}
+
+/* v2.43.1: keep Plugins footers clear of navBar */
+html[data-ag-tab="plugins"] [data-testid="plugin-detail-footer"],
+html[data-ag-tab="plugins"] [data-testid="marketplace-footer"] {
+  padding-bottom: 84px !important;
+}
+
+/* v2.43.1: hide seasonal overlay */
+[data-testid="holiday-frost-overlay"] {
+  display: none !important;
+}
+
+/* v2.43.1: web dialogs mirrored to Android ShellDialog stay mounted but invisible */
+[data-ag-native-dialog-hidden="1"] {
+  opacity: 0.0001 !important;
+  pointer-events: none !important;
+  transition: none !important;
 }

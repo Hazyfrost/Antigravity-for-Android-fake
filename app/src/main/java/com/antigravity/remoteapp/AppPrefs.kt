@@ -3,6 +3,7 @@ package com.antigravity.remoteapp
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
 import java.util.UUID
@@ -30,6 +31,11 @@ object AppPrefs {
     const val KEY_WARM_HOLD_ENABLED = "warm_hold_enabled"
     const val KEY_SNAPSHOT_PREVIEW_ENABLED = "snapshot_preview_enabled"
     const val KEY_LAST_OFFICIAL_URL = "last_official_url"
+    const val KEY_PERMISSION_ONBOARDED = "permission_onboarding_done"
+    const val KEY_WEB_MODELS_CACHE = "web_models_cache"
+    const val KEY_WEB_MODELS_AT = "web_models_at"
+    const val KEY_NATIVE_MODELS_CACHE = "native_models_cache"
+    const val KEY_NATIVE_MODELS_AT = "native_models_at"
 
     private const val TAG = "AppPrefs"
 
@@ -108,11 +114,17 @@ object AppPrefs {
     }
 
     fun saveTheme(context: Context, dark: Boolean, bgColor: Int) {
-        val hex = String.format("#%06X", 0xFFFFFF and bgColor)
         get(context).edit()
-            .putBoolean(KEY_LAST_THEME_DARK, dark)
-            .putString(KEY_LAST_THEME_BG, hex)
+            .putBoolean(KEY_LAST_THEME_DARK, false)
+            .putString(KEY_LAST_THEME_BG, String.format("#%06X", 0xFFFFFF))
             .apply()
+    }
+
+    fun isPermissionOnboardingDone(context: Context): Boolean =
+        get(context).getBoolean(KEY_PERMISSION_ONBOARDED, false)
+
+    fun markPermissionOnboardingDone(context: Context) {
+        get(context).edit().putBoolean(KEY_PERMISSION_ONBOARDED, true).apply()
     }
 
     // ---- Quiet hours & muted sessions (notification enhancements) ----------
@@ -182,5 +194,94 @@ object AppPrefs {
         val obj = JSONObject()
         for ((k, v) in map) obj.put(k, v)
         get(context).edit().putString(KEY_MUTED_SESSIONS_JSON, obj.toString()).apply()
+    }
+
+    // ---- Native model list persistence (instant cold-start menu) -----------
+
+    data class ModelCacheEntry(val models: List<NativeModelOption>, val savedAt: Long)
+
+    fun loadWebModelsCache(context: Context): ModelCacheEntry =
+        loadModelCache(context, KEY_WEB_MODELS_CACHE, KEY_WEB_MODELS_AT)
+
+    fun loadNativeModelsCache(context: Context): ModelCacheEntry =
+        loadModelCache(context, KEY_NATIVE_MODELS_CACHE, KEY_NATIVE_MODELS_AT)
+
+    fun saveWebModelsCache(context: Context, models: List<NativeModelOption>) {
+        saveModelCache(context, KEY_WEB_MODELS_CACHE, KEY_WEB_MODELS_AT, models)
+    }
+
+    fun saveNativeModelsCache(context: Context, models: List<NativeModelOption>) {
+        saveModelCache(context, KEY_NATIVE_MODELS_CACHE, KEY_NATIVE_MODELS_AT, models)
+    }
+
+    private fun loadModelCache(
+        context: Context,
+        keyCache: String,
+        keyAt: String
+    ): ModelCacheEntry {
+        val prefs = get(context)
+        val savedAt = prefs.getLong(keyAt, 0L)
+        val raw = prefs.getString(keyCache, "").orEmpty()
+        if (raw.isBlank() || savedAt <= 0L) return ModelCacheEntry(emptyList(), 0L)
+        return try {
+            val array = JSONArray(raw)
+            val out = ArrayList<NativeModelOption>(array.length())
+            for (i in 0 until array.length()) {
+                val obj = array.optJSONObject(i) ?: continue
+                val levels = ArrayList<NativeThinkingLevel>()
+                val levelsArr = obj.optJSONArray("thinkingLevels")
+                if (levelsArr != null) {
+                    for (j in 0 until levelsArr.length()) {
+                        val level = levelsArr.optJSONObject(j) ?: continue
+                        levels.add(NativeThinkingLevel(
+                            level.optString("id", ""),
+                            level.optString("label", "")
+                        ))
+                    }
+                }
+                out.add(NativeModelOption(
+                    id = obj.optString("id", ""),
+                    name = obj.optString("name", ""),
+                    displayName = obj.optString("displayName", ""),
+                    subtitle = obj.optString("subtitle", ""),
+                    supportsThinking = obj.optBoolean("supportsThinking", false),
+                    thinkingLevels = levels,
+                    defaultThinkingLevel = obj.optString("defaultThinkingLevel", "")
+                ))
+            }
+            ModelCacheEntry(out, savedAt)
+        } catch (e: Exception) {
+            Log.d(TAG, "model cache parse skipped: ${e.javaClass.simpleName}")
+            ModelCacheEntry(emptyList(), 0L)
+        }
+    }
+
+    private fun saveModelCache(
+        context: Context,
+        keyCache: String,
+        keyAt: String,
+        models: List<NativeModelOption>
+    ) {
+        if (models.isEmpty()) return
+        val array = JSONArray()
+        for (m in models) {
+            val obj = JSONObject()
+                .put("id", m.id)
+                .put("name", m.name)
+                .put("displayName", m.displayName)
+                .put("subtitle", m.subtitle)
+                .put("supportsThinking", m.supportsThinking)
+                .put("defaultThinkingLevel", m.defaultThinkingLevel)
+            val levels = JSONArray()
+            for (l in m.thinkingLevels) {
+                levels.put(JSONObject().put("id", l.id).put("label", l.label))
+            }
+            obj.put("thinkingLevels", levels)
+            array.put(obj)
+        }
+        get(context).edit()
+            .putString(keyCache, array.toString())
+            .putLong(keyAt, System.currentTimeMillis())
+            .apply()
     }
 }

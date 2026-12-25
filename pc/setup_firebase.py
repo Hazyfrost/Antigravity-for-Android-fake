@@ -767,7 +767,118 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-install-gcloud", action="store_true", help="Never download Google Cloud CLI.")
     parser.add_argument("--yes", "-y", action="store_true", help="Skip confirmation prompts.")
     parser.add_argument("--dry-run", action="store_true", help="Show the plan without network calls or changes.")
+    parser.add_argument("--check", action="store_true", help="Report redacted local config status; no network or values.")
+    parser.add_argument("--export-client", action="store_true", help="Export public client config to pc/fcm-client-config.json.")
     args = parser.parse_args(argv)
+
+    if args.check or args.export_client:
+        runtime_dir = _runtime_config_dir()
+        runtime_out = runtime_dir / "fcm-client-config.json"
+        script_out = SCRIPT_DIR / "fcm-client-config.json"
+        sa_out = Path(args.service_account_output).expanduser()
+        client_paths = (
+            ("app_asset", ASSET_OUTPUT),
+            ("runtime_config", runtime_out),
+            ("script_dir", script_out),
+        )
+
+        def _load_json(path: Path) -> dict | None:
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+            except Exception:
+                return None
+            return data if isinstance(data, dict) else None
+
+        def _sa_status(path: Path) -> str:
+            data = _load_json(path)
+            if not data:
+                return "missing" if not path.is_file() else "invalid"
+            required = ("type", "project_id", "private_key", "client_email")
+            if data.get("type") != "service_account":
+                return "invalid"
+            if any(not isinstance(data.get(k), str) or not data[k].strip() for k in required):
+                return "invalid"
+            return "ok"
+
+        if args.check:
+            sa_state = _sa_status(sa_out)
+            client_states = [(name, "ok" if _load_json(path) is not None else "missing") for name, path in client_paths]
+            print(f"service_account: {sa_state}")
+            for name, state in client_states:
+                print(f"client_config({name}): {state}")
+            ok = sa_state == "ok" and any(state == "ok" for _, state in client_states)
+            print(f"check: {'ok' if ok else 'missing'}")
+            return 0 if ok else 1
+
+        whitelist = ("project_id", "application_id", "api_key", "messaging_sender_id", "storage_bucket")
+        aliases = {
+            "project_id": ("project_id",),
+            "application_id": ("application_id", "mobilesdk_app_id"),
+            "api_key": ("api_key",),
+            "messaging_sender_id": ("messaging_sender_id", "gcm_defaultSenderId", "sender_id", "firebase_sender_id", "project_number"),
+            "storage_bucket": ("storage_bucket",),
+        }
+
+        def _extract_public(data: dict) -> dict:
+            found: dict[str, str] = {}
+
+            def put(key: str, value: object) -> None:
+                if key in found or key not in whitelist or not isinstance(value, str):
+                    return
+                cleaned = value.strip()
+                if cleaned and not any(marker in cleaned.upper() for marker in _PLACEHOLDER_MARKERS):
+                    found[key] = cleaned
+
+            for key, candidates in aliases.items():
+                for cand in candidates:
+                    put(key, data.get(cand))
+            info = data.get("project_info")
+            if isinstance(info, dict):
+                put("project_id", info.get("project_id"))
+                put("storage_bucket", info.get("storage_bucket"))
+                put("messaging_sender_id", info.get("project_number"))
+            clients = data.get("client")
+            if isinstance(clients, list):
+                for client in clients:
+                    if not isinstance(client, dict):
+                        continue
+                    ci = client.get("client_info")
+                    if isinstance(ci, dict):
+                        put("application_id", ci.get("mobilesdk_app_id"))
+                    keys = client.get("api_key")
+                    if isinstance(keys, list):
+                        for item in keys:
+                            if isinstance(item, dict):
+                                put("api_key", item.get("current_key"))
+            keys = data.get("api_key")
+            if isinstance(keys, list):
+                for item in keys:
+                    if isinstance(item, dict):
+                        put("api_key", item.get("current_key"))
+            return {k: found[k] for k in whitelist if k in found}
+
+        sources = [
+            ASSET_OUTPUT,
+            runtime_out,
+            script_out,
+            ASSET_OUTPUT.parent / "google-services.json",
+            runtime_dir / "google-services.json",
+            SCRIPT_DIR / "google-services.json",
+        ]
+        public: dict[str, str] = {}
+        for path in sources:
+            data = _load_json(path)
+            if data is None:
+                continue
+            extracted = _extract_public(data)
+            if len(extracted) > len(public):
+                public = extracted
+        if not public or "project_id" not in public:
+            print("ERROR: no usable public client config found; run setup or provide fcm-config.json / google-services.json.", file=sys.stderr)
+            return 1
+        _write_file_atomic(script_out, json.dumps(public, indent=2, ensure_ascii=True) + "\n")
+        print(f"export_client: ok ({', '.join(public.keys())}) -> {script_out}")
+        return 0
 
     if not re.match(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$", args.package):
         print("ERROR: invalid Android package name.", file=sys.stderr)

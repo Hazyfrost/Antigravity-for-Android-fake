@@ -17,15 +17,16 @@ data class ChatSnapshot(
     data class Message(val role: String, val text: String)
 }
 
-/** Private, size-capped read-only preview of the last visible conversation messages. */
+/**
+ * Private offline text snapshot store. Text messages are NEVER auto-deleted (no time expiry
+ * and no LRU eviction); only an explicit manual clear from Data & Storage removes them.
+ */
 object ChatSnapshotStore {
     private const val TAG = "ChatSnapshotStore"
     private const val DIR_NAME = "snapshots"
     private const val FILE_NAME = "last_session.json"
-    private const val MAX_FILE_BYTES = 256 * 1024
-    private const val MAX_MESSAGES = 30
-    private const val MAX_TEXT_CHARS = 2000
-    private const val MAX_PER_CONV_SNAPSHOTS = 25
+    private const val MAX_FILE_BYTES = 16 * 1024 * 1024
+    private const val MAX_MESSAGES = 600
     private val lock = Any()
 
     private fun snapshotsRoot(context: Context): File =
@@ -35,8 +36,10 @@ object ChatSnapshotStore {
         File(snapshotsRoot(context), FILE_NAME)
 
     private fun sanitizeConvKey(conversationId: String): String {
-        val raw = conversationId.trim().substringAfterLast('~')
-        return raw.replace(Regex("[^a-zA-Z0-9_-]"), "_").take(80)
+        val key = PreloadCacheStore.normalizeConversationKey(conversationId)
+        return key.ifEmpty {
+            conversationId.trim().substringAfterLast('~').replace(Regex("[^a-zA-Z0-9_-]"), "_").take(80)
+        }
     }
 
     private fun perConvFile(context: Context, conversationId: String): File? {
@@ -58,7 +61,7 @@ object ChatSnapshotStore {
             for (m in parsed.messages) {
                 arr.put(JSONObject().apply {
                     put("role", if (m.role == "user") "user" else "assistant")
-                    put("text", m.text.take(MAX_TEXT_CHARS))
+                    put("text", m.text)
                 })
             }
             put("messages", arr)
@@ -71,10 +74,7 @@ object ChatSnapshotStore {
                 dir.mkdirs()
                 writeAtomic(snapshotFile(context), bytes)
                 val convFile = perConvFile(context, parsed.conversationId)
-                if (convFile != null) {
-                    writeAtomic(convFile, bytes)
-                    pruneLruLocked(dir)
-                }
+                if (convFile != null) writeAtomic(convFile, bytes)
             }
             true
         } catch (e: Exception) {
@@ -93,15 +93,6 @@ object ChatSnapshotStore {
             atomic.failWrite(stream)
             throw e
         }
-    }
-
-    private fun pruneLruLocked(dir: File) {
-        val convFiles = dir.listFiles { f -> f.isFile && f.name.startsWith("conv_") && f.name.endsWith(".json") }
-            ?: return
-        if (convFiles.size <= MAX_PER_CONV_SNAPSHOTS) return
-        convFiles.sortedBy { it.lastModified() }
-            .take(convFiles.size - MAX_PER_CONV_SNAPSHOTS)
-            .forEach { it.delete() }
     }
 
     fun loadForConversation(context: Context, conversationId: String): ChatSnapshot? {
@@ -146,6 +137,20 @@ object ChatSnapshotStore {
         }
     }
 
+    /** Explicit manual clear only: removes every offline text snapshot (never called automatically). */
+    fun clearAll(context: Context) {
+        try {
+            synchronized(lock) {
+                val dir = snapshotsRoot(context)
+                dir.listFiles()?.forEach { f -> if (f.isFile) f.delete() }
+                val legacy = File(context.applicationContext.filesDir, "chat_snapshot.json")
+                if (legacy.isFile) legacy.delete()
+            }
+        } catch (e: Exception) {
+            Log.d(TAG, "clearAll failed: ${e.javaClass.simpleName}")
+        }
+    }
+
     private fun parsePayload(json: String): ChatSnapshot? {
         return try {
             val obj = JSONObject(json)
@@ -158,7 +163,7 @@ object ChatSnapshotStore {
             val start = maxOf(0, arr.length() - MAX_MESSAGES)
             for (i in start until arr.length()) {
                 val item = arr.optJSONObject(i) ?: continue
-                val text = item.optString("text", "").trim().take(MAX_TEXT_CHARS)
+                val text = item.optString("text", "").trim()
                 if (text.isEmpty()) continue
                 val role = if (item.optString("role", "").lowercase() == "user") "user" else "assistant"
                 messages.add(ChatSnapshot.Message(role, text))

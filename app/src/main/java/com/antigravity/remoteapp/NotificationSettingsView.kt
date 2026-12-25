@@ -61,11 +61,17 @@ class NotificationSettingsView(context: Context) : ShellSubPageView(context, R.s
         startRow.setOnClickListener { pickTime(isStart = true) }
         endRow.setOnClickListener { pickTime(isStart = false) }
         testChoiceRow.setOnClickListener {
+            if (!AlertNotificationManager.hasOfficialSound(appContext, "choice")) {
+                android.widget.Toast.makeText(appContext, "未内置官方原版铃声，请先提供 Antigravity 原版音频文件", android.widget.Toast.LENGTH_LONG).show()
+            }
             if (!AlertNotificationManager.sendTestAlert(appContext, "choice")) {
                 onRequestNotificationPermission?.invoke()
             }
         }
         testDoneRow.setOnClickListener {
+            if (!AlertNotificationManager.hasOfficialSound(appContext, "done")) {
+                android.widget.Toast.makeText(appContext, "未内置官方原版铃声，请先提供 Antigravity 原版音频文件", android.widget.Toast.LENGTH_LONG).show()
+            }
             if (!AlertNotificationManager.sendTestAlert(appContext, "done")) {
                 onRequestNotificationPermission?.invoke()
             }
