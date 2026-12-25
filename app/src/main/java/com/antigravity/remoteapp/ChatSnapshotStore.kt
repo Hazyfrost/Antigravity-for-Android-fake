@@ -26,7 +26,7 @@ object ChatSnapshotStore {
     private const val DIR_NAME = "snapshots"
     private const val FILE_NAME = "last_session.json"
     private const val MAX_FILE_BYTES = 16 * 1024 * 1024
-    private const val MAX_MESSAGES = 600
+    private const val MAX_MESSAGES = 5000
     private val lock = Any()
 
     private fun snapshotsRoot(context: Context): File =
@@ -50,8 +50,11 @@ object ChatSnapshotStore {
 
     fun saveJson(context: Context, json: String?): Boolean {
         if (json.isNullOrBlank() || json.length > MAX_FILE_BYTES * 2) return false
-        val parsed = parsePayload(json) ?: return false
-        if (!QrPayloadParser.isOfficialUrl(parsed.url)) return false
+        val incoming = parsePayload(json) ?: return false
+        if (!QrPayloadParser.isOfficialUrl(incoming.url)) return false
+        // Never let a partial snapshot (e.g. a 30-message remote preview) overwrite a longer
+        // cached history: merge the incoming tail onto the cached transcript.
+        val parsed = mergeWithCached(context, incoming)
         val out = JSONObject().apply {
             put("url", parsed.url)
             put("conversationId", parsed.conversationId)
@@ -81,6 +84,21 @@ object ChatSnapshotStore {
             Log.w(TAG, "save failed: ${e.javaClass.simpleName}")
             false
         }
+    }
+
+    private fun mergeWithCached(context: Context, incoming: ChatSnapshot): ChatSnapshot {
+        val cached = try {
+            loadForConversation(context, incoming.conversationId)
+        } catch (_: Exception) {
+            null
+        } ?: return incoming
+        val plan = TranscriptMerge.plan(
+            cached.messages.map { TranscriptMerge.key(it.role, it.text) },
+            incoming.messages.map { TranscriptMerge.key(it.role, it.text) }
+        )
+        val merged = cached.messages.take(plan.keepExisting) +
+            if (plan.appendIncoming) incoming.messages else emptyList()
+        return incoming.copy(messages = merged.takeLast(MAX_MESSAGES))
     }
 
     private fun writeAtomic(file: File, bytes: ByteArray) {

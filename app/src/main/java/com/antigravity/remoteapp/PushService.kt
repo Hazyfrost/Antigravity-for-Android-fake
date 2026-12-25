@@ -50,6 +50,7 @@ class PushService : FirebaseMessagingService() {
             handleBridgeUrlUpdate(data["bridge_url"]?.trim().orEmpty())
             return
         }
+        warmConnectionForPush(message)
         val shown = AlertNotificationManager.showAlert(
             applicationContext,
             title,
@@ -83,6 +84,25 @@ class PushService : FirebaseMessagingService() {
         }
     }
 
+    /**
+     * A high-priority push usually means the user is about to tap the notification: warm the
+     * page now (short foreground hold, allowed from high-priority FCM) and ask the official page
+     * to reconnect its streams, so the app opens onto a live connection instead of a dead one.
+     */
+    private fun warmConnectionForPush(message: RemoteMessage) {
+        if (message.priority != RemoteMessage.PRIORITY_HIGH) return
+        if (MainActivity.isForeground) return
+        try {
+            KeepAliveService.startWarmHold(applicationContext, 2 * 60_000L)
+        } catch (e: Exception) {
+            Log.d(TAG, "push warm hold skipped: ${e.javaClass.simpleName}")
+        }
+        android.os.Handler(android.os.Looper.getMainLooper()).post {
+            ConnectionSupervisor.start(applicationContext)
+            ConnectionSupervisor.softReconnect()
+        }
+    }
+
     private fun handleBridgeUrlUpdate(newUrlRaw: String) {
         val cleanUrl = newUrlRaw.trim().trimEnd('/')
         if (!cleanUrl.startsWith("https://", ignoreCase = true)) {
@@ -96,16 +116,32 @@ class PushService : FirebaseMessagingService() {
             Log.w(TAG, "Ignoring bridge_url_update: device not paired via QR yet")
             return
         }
-        // Cryptographically verify that the new tunnel URL authenticates with our paired PC token.
+        // Verify the new URL is our paired PC WITHOUT sending the token to it: the server
+        // must answer HMAC-SHA256(token, "ag-bridge-identity:" + nonce). A fake URL learns nothing.
         val verified = try {
-            val conn = (URL("$cleanUrl/health").openConnection() as HttpURLConnection).apply {
+            val nonce = ByteArray(24).also { java.security.SecureRandom().nextBytes(it) }
+                .let { android.util.Base64.encodeToString(it, android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP or android.util.Base64.NO_PADDING) }
+            val conn = (URL("$cleanUrl/identity/challenge?nonce=$nonce").openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
                 connectTimeout = 5000
                 readTimeout = 5000
-                setRequestProperty("X-Bridge-Token", storedToken)
+                instanceFollowRedirects = false
             }
             try {
-                conn.responseCode in 200..299
+                if (conn.responseCode !in 200..299) {
+                    false
+                } else {
+                    val body = conn.inputStream.bufferedReader().use { it.readText().take(4096) }
+                    val mac = org.json.JSONObject(body).optString("mac", "")
+                    val expected = javax.crypto.Mac.getInstance("HmacSHA256").run {
+                        init(javax.crypto.spec.SecretKeySpec(storedToken.toByteArray(Charsets.UTF_8), "HmacSHA256"))
+                        doFinal("ag-bridge-identity:$nonce".toByteArray(Charsets.UTF_8))
+                    }.joinToString("") { "%02x".format(it) }
+                    java.security.MessageDigest.isEqual(
+                        expected.toByteArray(Charsets.US_ASCII),
+                        mac.lowercase().toByteArray(Charsets.US_ASCII)
+                    )
+                }
             } finally {
                 conn.disconnect()
             }

@@ -254,6 +254,9 @@ object PreloadCacheStore {
             val normKey = normalizeConversationKey(cid)
             if (normKey.isEmpty()) return
             val out = JSONObject(rawJson)
+            // Merge onto the cached transcript so a partial/virtualized page view never
+            // shrinks the stored history (text is never auto-deleted).
+            mergeCachedMessages(app, normKey, messages)?.let { out.put("messages", it) }
             out.put("mode", "conversation")
             out.put("hasConversationView", true)
             out.put("conversationId", cid)
@@ -266,10 +269,54 @@ object PreloadCacheStore {
             synchronized(lock) {
                 convMem.remove(normKey)
                 convMem[normKey] = serialized
+                val savedMessages = out.optJSONArray("messages")
+                if (savedMessages != null) {
+                    mergeMemo[normKey] = MergeMemo(
+                        serialized,
+                        savedMessages,
+                        (0 until savedMessages.length()).map { messageKey(savedMessages.optJSONObject(it)) }
+                    )
+                }
             }
             runCatching { writeAtomic(convCacheFile(app, normKey), serialized) }
         } catch (_: Exception) {
         }
+    }
+
+    /** Parsed form of the last string written per conversation (avoids re-parsing per snapshot). */
+    private class MergeMemo(val source: String, val messages: JSONArray, val keys: List<String>)
+    private val mergeMemo = HashMap<String, MergeMemo>()
+
+    private fun messageKey(m: JSONObject?): String {
+        if (m == null) return ""
+        val text = m.optString("text", "").ifBlank { m.optJSONArray("blocks")?.toString().orEmpty() }
+        return TranscriptMerge.key(m.optString("role", ""), text)
+    }
+
+    /** Returns merged messages (cached prefix + incoming), or null when no cache exists. */
+    private fun mergeCachedMessages(app: Context, normKey: String, incoming: JSONArray): JSONArray? {
+        val cachedRaw = synchronized(lock) { convMem[normKey] } ?: readTextSafe(convCacheFile(app, normKey)) ?: return null
+        val memo = synchronized(lock) { mergeMemo[normKey] }
+        val cached: JSONArray
+        val cachedKeys: List<String>
+        if (memo != null && memo.source === cachedRaw) {
+            cached = memo.messages
+            cachedKeys = memo.keys
+        } else {
+            cached = try {
+                JSONObject(cachedRaw).optJSONArray("messages")
+            } catch (_: Exception) {
+                null
+            } ?: return null
+            cachedKeys = (0 until cached.length()).map { messageKey(cached.optJSONObject(it)) }
+        }
+        if (cached.length() == 0) return null
+        val incomingKeys = (0 until incoming.length()).map { messageKey(incoming.optJSONObject(it)) }
+        val plan = TranscriptMerge.plan(cachedKeys, incomingKeys)
+        val out = JSONArray()
+        for (i in 0 until plan.keepExisting) out.put(cached.opt(i))
+        if (plan.appendIncoming) for (i in 0 until incoming.length()) out.put(incoming.opt(i))
+        return out
     }
 
     /** Persists text returned from a remote transcript path as an overlay snapshot too. */
@@ -305,16 +352,19 @@ object PreloadCacheStore {
         }
         if (raw.isNullOrBlank()) {
             // Fall back to any persistent cache file that mentions this conversation id/url.
+            // Match by file name only: reading every cache file (up to 32 MB each) on the UI
+            // thread caused multi-second stalls when opening an uncached conversation.
+            val shortId = id.substringAfterLast('~').lowercase()
             val files = textCacheDir(app).listFiles()
-            if (files != null) {
+            if (files != null && shortId.length >= 6) {
                 for (f in files) {
                     if (!f.isFile || !f.name.endsWith(".json")) continue
+                    val name = f.name.lowercase()
+                    if (!name.contains(normKey.lowercase()) && !name.contains(shortId)) continue
                     val candidate = readTextSafe(f) ?: continue
-                    if (candidate.contains(normKey, ignoreCase = true) || candidate.contains(id, ignoreCase = true)) {
-                        raw = candidate
-                        synchronized(lock) { convMem[normKey] = candidate }
-                        break
-                    }
+                    raw = candidate
+                    synchronized(lock) { convMem[normKey] = candidate }
+                    break
                 }
             }
         }
@@ -483,6 +533,7 @@ object PreloadCacheStore {
         val app = context.applicationContext
         synchronized(lock) {
             convMem.clear()
+            mergeMemo.clear()
         }
         try {
             textCacheDir(app).listFiles()?.forEach { runCatching { it.deleteRecursively() } }

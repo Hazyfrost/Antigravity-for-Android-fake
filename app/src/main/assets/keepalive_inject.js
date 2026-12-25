@@ -65,6 +65,7 @@
   function blockVisibilityEvents() {
     function stopper(ev) {
       try {
+        if (window.__agAllowVisibilityEvents === true) { return; }
         if (ev && typeof ev.stopImmediatePropagation === 'function') {
           ev.stopImmediatePropagation();
         }
@@ -243,6 +244,17 @@
     forceTimers.push(timerId);
   }
 
+  // Our own capture-phase blocker swallows visibilitychange in always-on mode, so a synthetic
+  // event from forceReconnect never reached the official page. Let it through briefly.
+  function dispatchVisibleOnce() {
+    try {
+      window.__agAllowVisibilityEvents = true;
+      try { document.dispatchEvent(new Event('visibilitychange')); } catch (e) { /* noop */ }
+    } finally {
+      try { window.__agAllowVisibilityEvents = false; } catch (e) { /* noop */ }
+    }
+  }
+
   function forceReconnect() {
     try {
       badChecks = 0;
@@ -250,6 +262,7 @@
       clearForceTimers();
       try { window.dispatchEvent(new Event('online')); } catch (e) { /* noop */ }
       try { window.dispatchEvent(new Event('focus')); } catch (e) { /* noop */ }
+      dispatchVisibleOnce();
       scheduleThemeReport(true);
       // Soft recovery first: give the official SPA time to recover over its own
       // socket after visibilitychange/online events before considering a reload.
@@ -269,7 +282,7 @@
               // Never full-page reload when an active conversation/composer is mounted:
               // let the SPA stream append new messages in-place without wiping the composer.
               if (hasLiveConversationUi()) {
-                try { document.dispatchEvent(new Event('visibilitychange')); } catch (e) {}
+                dispatchVisibleOnce();
                 try { window.dispatchEvent(new Event('online')); } catch (e) {}
                 return;
               }

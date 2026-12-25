@@ -20,6 +20,8 @@ class AntigravityApp : Application() {
         }
         KeepAliveService.ensureNotificationChannel(this)
         AlertNotificationManager.ensureChannels(this)
+        // Process-wide network watcher: lives as long as the process, not tied to the service.
+        ConnectionSupervisor.start(this)
 
         // Runtime-only FCM init: asset, then cached bridge config, then authenticated bridge fetch.
         val fcmReady = FcmConfig.initIfConfigured(this)

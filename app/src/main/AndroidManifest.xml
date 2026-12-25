@@ -70,7 +70,7 @@
             android:foregroundServiceType="dataSync|specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Keeps the Antigravity remote control session connected after device reboot" />
+                android:value="Keeps the user-enabled Antigravity remote control session connected (always-on mode and after device reboot)" />
         </service>
 
         <service

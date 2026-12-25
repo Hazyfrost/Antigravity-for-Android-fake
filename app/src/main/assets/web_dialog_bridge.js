@@ -6,6 +6,18 @@
  */
 (function () {
   if (window.__agWebDialogBridgeLoaded) return;
+  // Prefer the origin-checked agShellPort (Android reports sourceOrigin/isMainFrame);
+  // AndroidBridge is only a fallback for WebViews without WEB_MESSAGE_LISTENER.
+  function __agPortSend(type, data) {
+    try {
+      if (window.agShellPort && typeof window.agShellPort.postMessage === 'function') {
+        window.agShellPort.postMessage(JSON.stringify({ type: type, data: data }));
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
   window.__agWebDialogBridgeLoaded = true;
 
   var dialogSeq = 0;
@@ -64,8 +76,10 @@
     dismissEl = null;
     if (notify && prevId) {
       try {
-        if (window.AndroidBridge && typeof window.AndroidBridge.onWebDialogClosed === 'function') {
-          window.AndroidBridge.onWebDialogClosed(JSON.stringify({ id: prevId }));
+        var closedJson = JSON.stringify({ id: prevId });
+        if (!__agPortSend('webDialogClosed', closedJson) &&
+            window.AndroidBridge && typeof window.AndroidBridge.onWebDialogClosed === 'function') {
+          window.AndroidBridge.onWebDialogClosed(closedJson);
         }
       } catch (e) {}
     }
@@ -325,8 +339,10 @@
         hasWriteIn: found.hasWriteIn,
         actions: found.actions
       };
-      if (window.AndroidBridge && typeof window.AndroidBridge.onWebDialog === 'function') {
-        window.AndroidBridge.onWebDialog(JSON.stringify(payload));
+      var dialogJson = JSON.stringify(payload);
+      if (!__agPortSend('webDialog', dialogJson) &&
+          window.AndroidBridge && typeof window.AndroidBridge.onWebDialog === 'function') {
+        window.AndroidBridge.onWebDialog(dialogJson);
       }
       return true;
     } catch (e) {

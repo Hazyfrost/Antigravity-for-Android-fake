@@ -13,6 +13,16 @@
   'use strict';
 
   if (window.__agSnapshotInjected) { return; }
+  function __agPortSend(type, data) {
+    try {
+      if (window.agShellPort && typeof window.agShellPort.postMessage === 'function') {
+        window.agShellPort.postMessage(JSON.stringify({ type: type, data: data }));
+        return true;
+      }
+    } catch (e) {}
+    return false;
+  }
+
   try { window.__agSnapshotInjected = true; } catch (e) { /* noop */ }
 
   var UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
@@ -276,13 +286,14 @@
     try {
       if (stopped || !isOfficialLocation()) { return false; }
       var api = bridge();
-      if (!api || typeof api.saveChatSnapshot !== 'function') { return false; }
+      var viaPort = !!(window.agShellPort && typeof window.agShellPort.postMessage === 'function');
+      if (!viaPort && (!api || typeof api.saveChatSnapshot !== 'function')) { return false; }
       var payload = buildPayload();
       if (!payload.messages || payload.messages.length === 0) { return false; }
       var json = trimPayloadToFit(payload, MAX_SNAPSHOT_JSON_CHARS);
       if (json.length > MAX_SNAPSHOT_JSON_CHARS) { return false; }
       lastExportAt = Date.now();
-      api.saveChatSnapshot(json);
+      if (!__agPortSend('saveChatSnapshot', json)) { api.saveChatSnapshot(json); }
       return true;
     } catch (e) { return false; }
   }
@@ -303,7 +314,8 @@
     try {
       if (stopped || !isOfficialLocation()) { return false; }
       var api = bridge();
-      if (!api || typeof api.notifyPageInteractive !== 'function') { return false; }
+      var portOk = !!(window.agShellPort && typeof window.agShellPort.postMessage === 'function');
+      if (!portOk && (!api || typeof api.notifyPageInteractive !== 'function')) { return false; }
       var payload = buildPayload();
       var hasComposer = false;
       try { hasComposer = !!document.querySelector(COMPOSER_SELECTOR); } catch (e) { hasComposer = false; }
@@ -312,7 +324,9 @@
       if (!hasComposer && payload.messages.length === 0) { return false; }
       if (notifySentFor === key) { return true; }
       notifySentFor = key;
-      api.notifyPageInteractive(payload.conversationId || '');
+      if (!__agPortSend('pageInteractive', payload.conversationId || '')) {
+        api.notifyPageInteractive(payload.conversationId || '');
+      }
       return true;
     } catch (e) { return false; }
   }

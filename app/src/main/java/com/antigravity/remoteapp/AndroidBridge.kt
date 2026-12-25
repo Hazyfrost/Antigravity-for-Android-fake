@@ -69,7 +69,7 @@ class AndroidBridge(private val appContext: android.content.Context) {
     /** Receives the JSON snapshot exported by snapshot_extract.js (official origin only). */
     @JavascriptInterface
     fun saveChatSnapshot(json: String?) {
-        if (!isCallerOfficial()) return
+        if (!isCallerOfficial() || WebViewHolder.portBridgeActive) return
         if (json.isNullOrBlank() || json.length > 300_000) return
         ChatSnapshotStore.saveAsync(appContext, json)
     }
@@ -77,7 +77,7 @@ class AndroidBridge(private val appContext: android.content.Context) {
     /** Called by injected JS once the official page has rendered interactive content. */
     @JavascriptInterface
     fun notifyPageInteractive(conversationId: String?) {
-        if (!isCallerOfficial()) return
+        if (!isCallerOfficial() || WebViewHolder.portBridgeActive) return
         val cid = conversationId.orEmpty().trim().take(64)
         mainHandler.post {
             pageInteractiveListener?.invoke(cid)
@@ -162,7 +162,7 @@ class AndroidBridge(private val appContext: android.content.Context) {
     /** Structured web action Ack from the official page (main thread, official origin only). */
     @JavascriptInterface
     fun onWebActionAck(json: String?) {
-        if (!isCallerOfficial()) return
+        if (!isCallerOfficial() || WebViewHolder.portBridgeActive) return
         val raw = json?.trim().orEmpty()
         if (raw.isEmpty() || raw.length > 16_384) return
         mainHandler.post {
@@ -174,7 +174,7 @@ class AndroidBridge(private val appContext: android.content.Context) {
     /** Native-mirrored web dialog / approval / ask-question payload from web_dialog_bridge.js. */
     @JavascriptInterface
     fun onWebDialog(json: String?) {
-        if (!isCallerOfficial()) return
+        if (!isCallerOfficial() || WebViewHolder.portBridgeActive) return
         val raw = json?.trim().orEmpty()
         if (raw.isEmpty() || raw.length > 32_768) return
         mainHandler.post {
@@ -186,7 +186,7 @@ class AndroidBridge(private val appContext: android.content.Context) {
     /** Notifies Android when a previously mirrored web dialog has closed in DOM. */
     @JavascriptInterface
     fun onWebDialogClosed(json: String?) {
-        if (!isCallerOfficial()) return
+        if (!isCallerOfficial() || WebViewHolder.portBridgeActive) return
         val raw = json?.trim().orEmpty()
         if (raw.isEmpty() || raw.length > 4_096) return
         mainHandler.post {

@@ -124,6 +124,12 @@ class KeepAliveService : Service() {
         if (Build.VERSION.SDK_INT >= 35 && bootExtra) {
             useSpecialUseType = true
         }
+        // Always-on (non warm-only) starts use specialUse on API 34+: dataSync is capped at
+        // 6h/24h on Android 15 and the system would time the service out.
+        if (Build.VERSION.SDK_INT >= 34 && intent?.action != ACTION_WARM_HOLD &&
+            intent?.action != ACTION_WARM_CANCEL && intent?.action != ACTION_STOP) {
+            useSpecialUseType = true
+        }
         when (intent?.action) {
             ACTION_WARM_HOLD -> {
                 if (!regularStarted) warmOnly = true
@@ -221,6 +227,34 @@ class KeepAliveService : Service() {
 
     override fun onBind(intent: Intent?): IBinder? = null
 
+    /**
+     * Android 15+: called when a time-limited FGS type (dataSync) hits its daily cap. The
+     * service must stop within seconds or the system throws a fatal exception.
+     */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "FGS timeout type=$fgsType -> stopping gracefully")
+        shutdown()
+    }
+
+    override fun onTimeout(startId: Int) {
+        Log.w(TAG, "FGS timeout -> stopping gracefully")
+        shutdown()
+    }
+
+    private fun shutdown() {
+        cancelWarmTimeout()
+        isRunning = false
+        running = false
+        monitor?.stop()
+        monitor = null
+        try {
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        } catch (_: Exception) {
+        }
+        WebViewHolder.setRendererIdle()
+        stopSelf()
+    }
+
     private fun startForegroundNow() {
         val foregroundType = if (useSpecialUseType) {
             ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
@@ -236,19 +270,22 @@ class KeepAliveService : Service() {
                 foregroundType
             )
         } catch (e: Exception) {
-            Log.e(TAG, "startForeground failed", e)
+            // e.g. ForegroundServiceStartNotAllowedException (Android 12+ background start).
+            // Swallowing it after startForegroundService() would crash the app a few seconds
+            // later ("did not then call startForeground"), so stop cleanly instead.
+            Log.e(TAG, "startForeground failed -> stopping service", e)
+            shutdown()
         }
     }
 
     private fun ensureMonitorStarted() {
+        // Recovery (soft reconnect first, reload only in background with cooldown) is owned by
+        // the process-wide ConnectionSupervisor; this monitor only triggers the first load.
+        ConnectionSupervisor.start(applicationContext)
         if (monitor != null) return
         val networkMonitor = NetworkMonitor(this) { isRecovery ->
-            if (isRunning) {
-                if (isRecovery) {
-                    WebViewHolder.warmReloadForRecovery(START_URL)
-                } else {
-                    WebViewHolder.loadInitialIfNeeded(START_URL)
-                }
+            if (isRunning && !isRecovery) {
+                WebViewHolder.loadInitialIfNeeded(START_URL)
             }
         }
         monitor = networkMonitor

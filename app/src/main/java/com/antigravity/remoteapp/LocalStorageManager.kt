@@ -154,6 +154,19 @@ object LocalStorageManager {
      * retentionDays AND app-downloaded files under Downloads/Antigravity older than
      * retentionDays (default 7 days). Never touches text message cache or offline snapshots.
      */
+    /**
+     * Chromium/WebView keeps its live HTTP cache, code cache and GPU cache under cacheDir
+     * (cacheDir/WebView, org.chromium.*). Deleting those under a running WebView corrupts its
+     * cache index, so app-level cleanup never walks into them.
+     */
+    private fun isWebViewOwned(root: java.io.File, f: java.io.File): Boolean {
+        val rel = f.absolutePath.removePrefix(root.absolutePath).trimStart('/', '\\')
+        val top = rel.substringBefore('/').substringBefore('\\')
+        return top.equals("WebView", ignoreCase = true) ||
+            top.startsWith("org.chromium", ignoreCase = true) ||
+            top.equals("Default", ignoreCase = true)
+    }
+
     fun pruneExpiredCache(context: Context): Long {
         val days = retentionDays(context)
         if (days <= 0) return 0L
@@ -161,7 +174,7 @@ object LocalStorageManager {
         val app = context.applicationContext
         var freed = 0L
         val cacheDir = app.cacheDir
-        cacheDir?.walkBottomUp()?.forEach { f ->
+        cacheDir?.walkTopDown()?.onEnter { d -> d == cacheDir || !isWebViewOwned(cacheDir, d) }?.forEach { f ->
             if (f.isFile && f.lastModified() in 1 until cutoff) {
                 val len = f.length().coerceAtLeast(0L)
                 if (f.delete()) freed += len
@@ -179,8 +192,9 @@ object LocalStorageManager {
     fun clearTemporaryCache(context: Context): Long {
         val app = context.applicationContext
         var freed = 0L
-        app.cacheDir?.walkBottomUp()?.forEach { f ->
-            if (f != app.cacheDir) {
+        val root = app.cacheDir
+        root?.walkBottomUp()?.onEnter { d -> d == root || !isWebViewOwned(root, d) }?.forEach { f ->
+            if (f != root && !isWebViewOwned(root, f)) {
                 val len = if (f.isFile) f.length().coerceAtLeast(0L) else 0L
                 if (f.delete()) freed += len
             }

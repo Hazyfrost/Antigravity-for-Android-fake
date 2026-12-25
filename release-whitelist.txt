@@ -32,6 +32,9 @@ app/src/main/java/com/antigravity/remoteapp/BridgeAutoDiscovery.kt
 app/src/main/java/com/antigravity/remoteapp/BridgeClient.kt
 app/src/main/java/com/antigravity/remoteapp/BridgePairParser.kt
 app/src/main/java/com/antigravity/remoteapp/ChatSnapshotStore.kt
+app/src/main/java/com/antigravity/remoteapp/TranscriptMerge.kt
+app/src/main/java/com/antigravity/remoteapp/ConnectionSupervisor.kt
+app/src/main/java/com/antigravity/remoteapp/Backoff.kt
 app/src/main/java/com/antigravity/remoteapp/ConnectionSettingsView.kt
 app/src/main/java/com/antigravity/remoteapp/ConversationsView.kt
 app/src/main/java/com/antigravity/remoteapp/DataStorageSettingsView.kt
@@ -130,6 +133,7 @@ templates/fcm-config.template.json
 templates/fcm-service-account.template.json
 app/src/main/java/com/antigravity/remoteapp/NativeAutomationsView.kt
 pc/install_plugin.py
+pc/open_pair_window.py
 plugin/antigravity-remote-bridge/plugin.json
 plugin/antigravity-remote-bridge/mcp_config.json
 plugin/antigravity-remote-bridge/mcp/remote_bridge_mcp.py

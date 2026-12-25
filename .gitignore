@@ -19,6 +19,7 @@ pc/fcm_devices.json
 pc/fcm-client-config.json
 pc/device_token.txt
 pc/bridge-token.txt
+pc/pair-window.flag
 pc/bridge-tunnel-url.txt
 pc/bridge-tunnel-status.json
 pc/bridge-host-state.json

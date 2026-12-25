@@ -67,6 +67,16 @@
       try {
         var p = payload || {};
         var b = window.AndroidBridge;
+        var ackJson = JSON.stringify({
+            requestId: normText(p.requestId || p.id || ''),
+            action: normText(p.action || ''),
+            conversationKey: normText(p.conversationKey || ''),
+            ok: !!p.ok,
+            mode: normText(p.mode || ''),
+            reason: normText(p.reason || ''),
+            count: Number(p.count || 0)
+          });
+        if (sendPort({ type: 'webActionAck', data: ackJson })) { return; }
         if (b && typeof b.onWebActionAck === 'function') {
           b.onWebActionAck(JSON.stringify({
             requestId: normText(p.requestId || p.id || ''),

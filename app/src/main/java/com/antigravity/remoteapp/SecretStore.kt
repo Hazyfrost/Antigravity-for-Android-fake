@@ -58,6 +58,41 @@ object SecretStore {
         }
     }
 
+    sealed class DecryptResult {
+        data class Ok(val value: String) : DecryptResult()
+        /** Blob can never be decrypted (bad tag, key gone, malformed): safe to delete. */
+        object Permanent : DecryptResult()
+        /** Keystore hiccup (busy, provider error): keep the stored blob and retry later. */
+        object Transient : DecryptResult()
+    }
+
+    /** Like [decrypt] but distinguishes permanent from transient failures. */
+    fun decryptChecked(blob: String): DecryptResult {
+        if (!blob.startsWith(PREFIX)) return DecryptResult.Permanent
+        val combined = try {
+            Base64.decode(blob.removePrefix(PREFIX), Base64.NO_WRAP)
+        } catch (_: IllegalArgumentException) {
+            return DecryptResult.Permanent
+        }
+        if (combined.size <= IV_SIZE) return DecryptResult.Permanent
+        return try {
+            val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            // Do not create a key here: a missing key means the blob is unrecoverable.
+            val key = (store.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
+                ?: return DecryptResult.Permanent
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(TAG_BITS, combined.copyOfRange(0, IV_SIZE)))
+            DecryptResult.Ok(String(cipher.doFinal(combined.copyOfRange(IV_SIZE, combined.size)), Charsets.UTF_8))
+        } catch (e: javax.crypto.AEADBadTagException) {
+            DecryptResult.Permanent
+        } catch (e: android.security.keystore.KeyPermanentlyInvalidatedException) {
+            DecryptResult.Permanent
+        } catch (e: Exception) {
+            Log.w(TAG, "decrypt transient failure: ${e.javaClass.simpleName}")
+            DecryptResult.Transient
+        }
+    }
+
     fun resetKey() {
         try {
             val store = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }

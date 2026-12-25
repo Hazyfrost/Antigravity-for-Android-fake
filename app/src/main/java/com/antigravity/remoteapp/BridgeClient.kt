@@ -646,14 +646,54 @@ object BridgeClient {
         val app = context.applicationContext
         val base = normalizeBaseUrl(AppPrefs.bridgeUrl(app), AppPrefs.isAllowPrivateHttp(app))
         val token = requireToken(app)
-        return try {
-            requestJson(base, token, method, path, query, body, readTimeoutMs)
-        } catch (e: BridgeException) {
-            throw e
-        } catch (e: IOException) {
-            throw BridgeException("offline", e.message ?: "offline")
-        } catch (e: Exception) {
-            throw BridgeException("offline", e.javaClass.simpleName)
+        // Read-only GETs are retried once: after a Wi-Fi/cellular switch the first request
+        // often reuses a dead pooled socket and fails instantly.
+        val attempts = if (method.equals("GET", ignoreCase = true)) 2 else 1
+        var last: BridgeException? = null
+        for (i in 0 until attempts) {
+            try {
+                val result = requestJson(base, token, method, path, query, body, readTimeoutMs)
+                consecutiveOffline.set(0)
+                return result
+            } catch (e: BridgeException) {
+                consecutiveOffline.set(0)
+                throw e
+            } catch (e: IOException) {
+                last = BridgeException("offline", e.message ?: "offline")
+            } catch (e: Exception) {
+                last = BridgeException("offline", e.javaClass.simpleName)
+            }
+            if (i + 1 < attempts) {
+                try { Thread.sleep(300L + kotlin.random.Random.nextLong(0L, 300L)) } catch (_: InterruptedException) { break }
+            }
+        }
+        onOfflineFailure(app)
+        throw last ?: BridgeException("offline", "offline")
+    }
+
+    private val consecutiveOffline = java.util.concurrent.atomic.AtomicInteger(0)
+    private val rediscoverBackoff = Backoff(baseMs = 60_000L, capMs = 30 * 60_000L)
+    @Volatile private var nextRediscoverAt = 0L
+
+    /**
+     * The stored PC address can go stale (tunnel URL rotated, LAN IP changed). After 3
+     * consecutive offline failures, re-run discovery (health check first, then LAN probe),
+     * rate-limited with backoff so a powered-off PC is not probed constantly.
+     */
+    private fun onOfflineFailure(app: Context) {
+        if (consecutiveOffline.incrementAndGet() < 3) return
+        if (!ConnectionSupervisor.isOnline) return
+        val now = android.os.SystemClock.elapsedRealtime()
+        synchronized(rediscoverBackoff) {
+            if (now < nextRediscoverAt) return
+            nextRediscoverAt = now + rediscoverBackoff.nextDelayMs()
+        }
+        Log.i("AG_CONN", "bridge offline x${consecutiveOffline.get()} -> rediscover")
+        BridgeAutoDiscovery.discoverAndPairIfNeeded(app) { r ->
+            if (r.connected) {
+                consecutiveOffline.set(0)
+                synchronized(rediscoverBackoff) { rediscoverBackoff.reset(); nextRediscoverAt = 0L }
+            }
         }
     }
 

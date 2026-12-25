@@ -892,7 +892,32 @@ class ConversationsView(context: Context) : FrameLayout(context) {
             return
         }
         emptyContainer.visibility = View.GONE
+        // Silent refresh must not move what the user is looking at: anchor the first visible
+        // row and restore its on-screen offset after rows are inserted/reordered above it.
+        val scrollY = scrollView.scrollY
+        var anchorId: String? = null
+        var anchorOffset = 0
+        if (scrollY > 0) {
+            for ((id, row) in rowCache) {
+                val v = row.view
+                if (v.parent !== listContainer || v.bottom <= scrollY) continue
+                if (anchorId == null || v.top < (rowCache[anchorId]?.view?.top ?: Int.MAX_VALUE)) {
+                    anchorId = id
+                    anchorOffset = v.top - scrollY
+                }
+            }
+        }
         bindRowsAndDividers(filtered)
+        val restoreId = anchorId
+        if (restoreId != null) {
+            val offset = anchorOffset
+            scrollView.post {
+                val v = rowCache[restoreId]?.view ?: return@post
+                if (v.parent !== listContainer) return@post
+                val target = (v.top - offset).coerceAtLeast(0)
+                if (target != scrollView.scrollY) scrollView.scrollTo(0, target)
+            }
+        }
     }
 
     /** Reuses cached row views and divider views, interleaving one divider between adjacent rows. */

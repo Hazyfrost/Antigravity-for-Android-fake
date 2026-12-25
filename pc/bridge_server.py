@@ -1583,6 +1583,12 @@ def _pair_rate_allow(peer: str) -> bool:
         return True
 
 
+def _identity_mac(nonce: str) -> str:
+    if not TOKEN or not (16 <= len(nonce) <= 128) or not re.fullmatch(r"[A-Za-z0-9_-]+", nonce):
+        return ""
+    return hmac.new(TOKEN.encode("utf-8"), ("ag-bridge-identity:" + nonce).encode("utf-8"), "sha256").hexdigest()
+
+
 def _pair_exchange(pair_code: str, device_id: str, device_name: str, peer: str) -> dict:
     with _pair_lock:
         code = str(_pair_state.get("code") or "")
@@ -1607,6 +1613,7 @@ def _pair_exchange(pair_code: str, device_id: str, device_name: str, peer: str) 
         if not TOKEN:
             raise ApiError(409, "token_not_configured")
         _pair_state.update(code="", expires_at=0.0, fails=0)
+    _close_lan_pair_window()
     audit("pair_exchange_ok", peer=peer, device_id=device_id or None)
     return {
         "ok": True,
@@ -2785,6 +2792,16 @@ class BridgeHandler(BaseHTTPRequestHandler):
                     return
                 self._send_json(200, _health_payload())
                 return
+            if path == "/identity/challenge" and method == "GET":
+                # Proves this server holds TOKEN without the client ever sending it:
+                # returns HMAC-SHA256(TOKEN, "ag-bridge-identity:" + nonce). Used by the
+                # phone to verify a pushed tunnel URL before trusting it.
+                mac = _identity_mac(_first(query, "nonce").strip())
+                if not mac:
+                    self._send_json(400, {"ok": False, "error": "invalid_nonce"})
+                    return
+                self._send_json(200, {"ok": True, "mac": mac})
+                return
             if path == "/pair/exchange" and method == "POST":
                 self._handle_pair_exchange(peer)
                 return
@@ -3425,7 +3442,7 @@ def main() -> int:
     parser.add_argument("--pair-url", default="",
                         help="Advertised bridge URL embedded in pairing payload (default: BRIDGE_PUBLIC_URL or local URL)")
     parser.add_argument("--lan-auto-pair", action="store_true",
-                        help="Respond to UDP LAN discovery (port 45876) and issue one-time pair codes to private LAN devices")
+                        help="Respond to UDP LAN discovery (port 45876); one-time pair codes are only issued while a pairing window is open (see open_pair_window.py)")
     args = parser.parse_args()
 
     if args.pair or args.rotate_token:
@@ -3502,6 +3519,31 @@ def _local_ip_for_peer(peer_ip: str) -> str:
             return "127.0.0.1"
 
 
+PAIR_WINDOW_FILE = SCRIPT_DIR / "pair-window.flag"
+
+
+def _lan_pair_window_open() -> bool:
+    """True only while a user-opened pairing window (epoch seconds in PAIR_WINDOW_FILE) is active."""
+    try:
+        until = float(PAIR_WINDOW_FILE.read_text(encoding="utf-8").strip() or "0")
+    except Exception:
+        return False
+    if time.time() < until:
+        return True
+    try:
+        PAIR_WINDOW_FILE.unlink(missing_ok=True)
+    except Exception:
+        pass
+    return False
+
+
+def _close_lan_pair_window() -> None:
+    try:
+        PAIR_WINDOW_FILE.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
 def _start_lan_discovery_responder(http_port: int, lan_auto_pair: bool = False) -> None:
     import socket
 
@@ -3537,7 +3579,10 @@ def _start_lan_discovery_responder(http_port: int, lan_auto_pair: bool = False) 
                     "host": hostname,
                     "version": VERSION,
                 }
-                if lan_auto_pair and TOKEN:
+                # Security: never hand out pair codes to anyone who asks. A code is only
+                # included while the user has explicitly opened a pairing window on this PC
+                # (open_pair_window.py), and the window closes after the first exchange.
+                if lan_auto_pair and TOKEN and _lan_pair_window_open():
                     pair_info = _create_pair_state()
                     payload["pair_code"] = pair_info.get("pair_code") or pair_info.get("code") or ""
                 sock.sendto(json.dumps(payload).encode("utf-8"), addr)

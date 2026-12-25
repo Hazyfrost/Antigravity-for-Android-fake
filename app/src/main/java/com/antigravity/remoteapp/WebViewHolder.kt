@@ -10,7 +10,9 @@ import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.ServiceWorkerController
 import android.webkit.WebSettings
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.webkit.JavaScriptReplyProxy
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
@@ -46,6 +48,15 @@ object WebViewHolder {
     var hasAppIframe: Boolean = false
         private set
 
+    /**
+     * True once the origin-checked agShellPort is installed. Sensitive calls are then only
+     * accepted over the port (whose sourceOrigin/isMainFrame Android verifies), never over the
+     * AndroidBridge JavascriptInterface, which any frame inside an official page can reach.
+     */
+    @Volatile
+    var portBridgeActive: Boolean = false
+        private set
+
     @Volatile
     var currentModeForFrames: String = "newchat"
 
@@ -64,6 +75,92 @@ object WebViewHolder {
     private var iframeReplyProxy: JavaScriptReplyProxy? = null
 
     private val mainHandler: Handler by lazy { Handler(Looper.getMainLooper()) }
+
+    /** Called on the main thread after the singleton was rebuilt without an Activity. */
+    @Volatile
+    var onHeadlessRecreated: ((WebView) -> Unit)? = null
+
+    private val rendererGoneTimes = ArrayDeque<Long>()
+    private const val RENDERER_REBUILD_WINDOW_MS = 10 * 60_000L
+    private const val RENDERER_REBUILD_MAX = 3
+
+    /**
+     * Process-scoped client used whenever no Activity owns the WebView (boot / service start /
+     * after MainActivity.onDestroy). It never references an Activity, tracks the main URL and,
+     * crucially, handles renderer death so Android does not kill the whole process.
+     */
+    class CoreWebViewClient : WebViewClient() {
+        override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+            super.onPageStarted(view, url, favicon)
+            updateKnownUrl(url)
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView?, url: String?, isReload: Boolean) {
+            super.doUpdateVisitedHistory(view, url, isReload)
+            updateKnownUrl(url)
+        }
+
+        override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+            Log.w(TAG, "Core client: renderer gone didCrash=${detail?.didCrash() ?: false}")
+            recreateHeadless()
+            return true
+        }
+    }
+
+    /** Restores the Activity-independent client (call from Activity.onDestroy to avoid leaks). */
+    fun resetToCoreClients() {
+        runOnMain {
+            val wv = webView ?: return@runOnMain
+            try {
+                wv.webViewClient = CoreWebViewClient()
+                wv.webChromeClient = null
+            } catch (e: Exception) {
+                Log.d(TAG, "resetToCoreClients skipped: ${e.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /** Crash-loop guard: allows at most RENDERER_REBUILD_MAX rebuilds per 10 minutes. */
+    fun allowRendererRebuild(now: Long = android.os.SystemClock.elapsedRealtime()): Boolean {
+        synchronized(rendererGoneTimes) {
+            while (rendererGoneTimes.isNotEmpty() && now - rendererGoneTimes.first() > RENDERER_REBUILD_WINDOW_MS) {
+                rendererGoneTimes.removeFirst()
+            }
+            if (rendererGoneTimes.size >= RENDERER_REBUILD_MAX) return false
+            rendererGoneTimes.addLast(now)
+            return true
+        }
+    }
+
+    /**
+     * Rebuilds the singleton with the application context only (no Activity). When the
+     * crash-loop guard trips, the WebView is just dropped; the next Activity start re-inits it.
+     */
+    fun recreateHeadless() {
+        runOnMain {
+            val old = webView
+            webView = null
+            hasRequestedLoad = false
+            resetFrameProxies()
+            try {
+                (old?.parent as? ViewGroup)?.removeView(old)
+                old?.destroy()
+            } catch (e: Exception) {
+                Log.d(TAG, "old WebView cleanup skipped: ${e.javaClass.simpleName}")
+            }
+            val app = appContext ?: return@runOnMain
+            if (!allowRendererRebuild()) {
+                Log.w(TAG, "Renderer crash loop detected; deferring rebuild to next foreground")
+                return@runOnMain
+            }
+            val target = sanitizeBootUrl(
+                listOf(lastOfficialUrl, lastKnownMainUrl).firstOrNull { QrPayloadParser.isOfficialUrl(it) }
+            )
+            init(app)
+            loadUrl(target)
+            webView?.let { wv -> onHeadlessRecreated?.invoke(wv) }
+        }
+    }
 
     fun init(ctx: Context) {
         if (webView != null) return
@@ -84,6 +181,7 @@ object WebViewHolder {
             ViewGroup.LayoutParams.MATCH_PARENT
         )
         wv.addJavascriptInterface(AndroidBridge(app), "AndroidBridge")
+        wv.webViewClient = CoreWebViewClient()
         configure(wv)
         installDualFrameBridge(wv, app)
         webView = wv
@@ -382,6 +480,7 @@ object WebViewHolder {
                     }
                     handleShellPortMessage(app, message.data, isMainFrame, replyProxy)
                 }
+                portBridgeActive = true
                 Log.i(TAG, "WebMessageListener agShellPort installed")
             }
         } catch (e: Exception) {
@@ -510,6 +609,35 @@ object WebViewHolder {
                             if (isOfficialPage()) AndroidBridge.webConversationReadyListener?.invoke(data)
                         }
                     }
+                }
+                "webDialog" -> {
+                    val data = obj.optString("data", "")
+                    if (data.isNotBlank() && data.length <= 32_768) {
+                        runOnMain { if (isOfficialPage()) runCatching { AndroidBridge.webDialogListener?.invoke(data) } }
+                    }
+                }
+                "webDialogClosed" -> {
+                    val data = obj.optString("data", "")
+                    if (data.isNotBlank() && data.length <= 4_096) {
+                        runOnMain { if (isOfficialPage()) runCatching { AndroidBridge.webDialogClosedListener?.invoke(data) } }
+                    }
+                }
+                "webActionAck" -> {
+                    val data = obj.optString("data", "")
+                    if (data.isNotBlank() && data.length <= 16_384) {
+                        runOnMain { if (isOfficialPage()) runCatching { AndroidBridge.webActionAckListener?.invoke(data) } }
+                    }
+                }
+                "saveChatSnapshot" -> {
+                    // Only the top-level official page exports transcript snapshots.
+                    val data = obj.optString("data", "")
+                    if (isMainFrame && data.isNotBlank() && data.length <= 300_000) {
+                        ChatSnapshotStore.saveAsync(app, data)
+                    }
+                }
+                "pageInteractive" -> {
+                    val cid = obj.optString("data", "").trim().take(64)
+                    runOnMain { if (isOfficialPage()) AndroidBridge.pageInteractiveListener?.invoke(cid) }
                 }
                 "swipeLock" -> {
                     val locked = obj.optBoolean("locked", false)

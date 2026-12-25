@@ -65,10 +65,18 @@ object AppPrefs {
         val prefs = get(context)
         val enc = prefs.getString(KEY_BRIDGE_TOKEN_ENC, "").orEmpty().trim()
         if (enc.isNotEmpty()) {
-            val decrypted = SecretStore.decrypt(enc)
-            if (!decrypted.isNullOrEmpty()) return decrypted.trim()
-            Log.w(TAG, "Stored encrypted bridge token could not be decrypted; clearing")
-            prefs.edit().remove(KEY_BRIDGE_TOKEN_ENC).apply()
+            when (val r = SecretStore.decryptChecked(enc)) {
+                is SecretStore.DecryptResult.Ok -> if (r.value.isNotBlank()) return r.value.trim()
+                SecretStore.DecryptResult.Transient -> {
+                    // A one-off Keystore error must not unpair the device: keep the blob.
+                    Log.w(TAG, "Bridge token decrypt failed transiently; keeping stored token")
+                    return ""
+                }
+                SecretStore.DecryptResult.Permanent -> {
+                    Log.w(TAG, "Stored encrypted bridge token is unrecoverable; clearing")
+                    prefs.edit().remove(KEY_BRIDGE_TOKEN_ENC).apply()
+                }
+            }
         }
         val legacy = prefs.getString(KEY_BRIDGE_TOKEN, "").orEmpty().trim()
         if (legacy.isNotEmpty()) {

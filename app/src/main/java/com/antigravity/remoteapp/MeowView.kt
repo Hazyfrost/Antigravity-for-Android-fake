@@ -24,7 +24,8 @@ class MeowView(context: Context) : FrameLayout(context) {
             applyPalette(value)
         }
 
-    private val webView = WebView(context)
+    private var webView = WebView(context)
+    private var rendererGone = false
     private val topGlow = GlacierGlowView(context, fromBottom = false)
     private val bottomGlow = GlacierGlowView(context, fromBottom = true)
     private val auroraCurtain = AuroraCurtainView(context)
@@ -45,6 +46,16 @@ class MeowView(context: Context) : FrameLayout(context) {
     init {
         setBackgroundColor(Color.WHITE)
         clipChildren = true
+        setupWebView(webView)
+        addView(webView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        addView(topGlow, LayoutParams(LayoutParams.MATCH_PARENT, context.shellDp(73), Gravity.TOP))
+        addView(bottomGlow, LayoutParams(LayoutParams.MATCH_PARENT, context.shellDp(180), Gravity.BOTTOM))
+        addView(auroraCurtain, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        webView.loadUrl("file:///android_asset/meow3.html")
+        startGlowLoop()
+    }
+
+    private fun setupWebView(webView: WebView) {
         webView.setBackgroundColor(Color.WHITE)
         webView.settings.apply {
             javaScriptEnabled = true
@@ -70,13 +81,35 @@ class MeowView(context: Context) : FrameLayout(context) {
                     null
                 )
             }
+
+            // All WebViews share one renderer process. Without this handler Android kills the
+            // whole app when the renderer dies (e.g. OOM in background).
+            override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
+                if (view != null && view === this@MeowView.webView) {
+                    rendererGone = true
+                    try {
+                        removeView(view)
+                        view.destroy()
+                    } catch (_: Exception) {
+                    }
+                } else {
+                    try { view?.destroy() } catch (_: Exception) {}
+                }
+                return true
+            }
         }
-        addView(webView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        addView(topGlow, LayoutParams(LayoutParams.MATCH_PARENT, context.shellDp(73), Gravity.TOP))
-        addView(bottomGlow, LayoutParams(LayoutParams.MATCH_PARENT, context.shellDp(180), Gravity.BOTTOM))
-        addView(auroraCurtain, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
-        webView.loadUrl("file:///android_asset/meow3.html")
-        startGlowLoop()
+    }
+
+    /** Rebuilds the cat page after its renderer was killed (lazily, when the page is shown). */
+    private fun rebuildWebViewIfNeeded() {
+        if (!rendererGone) return
+        rendererGone = false
+        val fresh = WebView(context)
+        setupWebView(fresh)
+        val oldLp = webView.layoutParams as? LayoutParams
+        webView = fresh
+        addView(fresh, 0, oldLp ?: LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        fresh.loadUrl("file:///android_asset/meow3.html")
     }
 
     fun applyPalette(palette: ShellPalette) {
@@ -87,6 +120,7 @@ class MeowView(context: Context) : FrameLayout(context) {
     fun setPageActive(active: Boolean) {
         this.active = active
         if (active) {
+            rebuildWebViewIfNeeded()
             webView.onResume()
             // Never call WebView.pauseTimers()/resumeTimers() on a secondary WebView:
             // Android's pauseTimers() is process-global and freezes the main Antigravity WebView.
@@ -199,6 +233,15 @@ class MeowView(context: Context) : FrameLayout(context) {
                 bottomGlow.phase = 1f - p
             }
             start()
+        }
+    }
+
+    /** Releases the cat WebView; call from the owning Activity's onDestroy. */
+    fun destroyWebView() {
+        try {
+            removeView(webView)
+            webView.destroy()
+        } catch (_: Exception) {
         }
     }
 

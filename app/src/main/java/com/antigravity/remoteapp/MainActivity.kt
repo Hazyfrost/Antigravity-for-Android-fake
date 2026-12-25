@@ -260,6 +260,11 @@ class MainActivity : AppCompatActivity() {
 
     private var deepLinkHandled = false
     private var pendingOpenTerminal = false
+    private var lastConversationPreloadAt = 0L
+    private val conversationRecoverBackoff = Backoff(baseMs = 3_000L, capMs = 60_000L)
+    private var conversationRecoverRunnable: Runnable? = null
+    private val webLoadErrorBackoff = Backoff(baseMs = 900L, capMs = 30_000L)
+    private val networkListener: (Boolean) -> Unit = { online -> if (online) onNetworkRegained() }
     private var snapshotOverlay: View? = null
     private var snapshotDismissRunnable: Runnable? = null
     private var snapshotSessionActive = false
@@ -783,6 +788,8 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        ConnectionSupervisor.start(applicationContext)
+        ConnectionSupervisor.listeners.add(networkListener)
         AndroidBridge.themeListener = { isDark, color -> applyWebTheme(isDark, color) }
         AndroidBridge.pageInteractiveListener = { _ ->
             Log.i("AG_PERF", "PageInteractive")
@@ -793,7 +800,12 @@ class MainActivity : AppCompatActivity() {
             ShellCache.saveConversations(this, json)
             conversationsView.setConversationsJson(json)
             conversationsView.setLoading(false)
-            Thread { PreloadCacheStore.preloadRecentConversations(applicationContext) }.start()
+            // List syncs arrive often; preloading reads cache files, so throttle it.
+            val now = SystemClock.uptimeMillis()
+            if (now - lastConversationPreloadAt > 30_000L) {
+                lastConversationPreloadAt = now
+                Thread { PreloadCacheStore.preloadRecentConversations(applicationContext) }.start()
+            }
         }
         AndroidBridge.profileListener = { json ->
             val resolved = resolveProfileJson(json)
@@ -1363,6 +1375,8 @@ class MainActivity : AppCompatActivity() {
             }, 250L)
         }
         maybeOpenPendingTerminal()
+        // Retries are parked while in background; pick them up again.
+        if (ConnectionSupervisor.isOnline) onNetworkRegained()
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {
@@ -1372,6 +1386,15 @@ class MainActivity : AppCompatActivity() {
                 ViewCompat.requestApplyInsets(rootContainer)
                 updateWebInsets()
             }
+        }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        if (AppPrefs.isLightweight(this) && AppPrefs.isWarmHoldEnabled(this)) {
+            // Start while the Activity is still visible: from onStop Android 12+ may refuse
+            // background foreground-service starts. onResume cancels it again if we return.
+            KeepAliveService.startWarmHold(this)
         }
     }
 
@@ -1390,8 +1413,9 @@ class MainActivity : AppCompatActivity() {
         CookieManager.getInstance().flush()
         if (AppPrefs.isLightweight(this)) {
             if (AppPrefs.isWarmHoldEnabled(this)) {
+                // Warm hold was already requested in onPause (while still visible, which
+                // Android 12+ requires for starting a foreground service).
                 WebViewHolder.setRendererImportant()
-                KeepAliveService.startWarmHold(this)
             } else {
                 WebViewHolder.setRendererIdle()
             }
@@ -1463,6 +1487,12 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Exception) {
             Log.d(TAG, "Biometric cancel skipped: ${e.javaClass.simpleName}")
         }
+        ConnectionSupervisor.listeners.remove(networkListener)
+        conversationRecoverRunnable?.let { uiHandler.removeCallbacks(it) }
+        conversationRecoverRunnable = null
+        if (::meowView.isInitialized) meowView.destroyWebView()
+        // Drop clients that capture this Activity so the process-wide WebView does not leak it.
+        WebViewHolder.resetToCoreClients()
         if (::headlessEngineHost.isInitialized) {
             WebViewHolder.detachFromActivity(headlessEngineHost)
         } else if (::webContainer.isInitialized) {
@@ -1886,6 +1916,7 @@ class MainActivity : AppCompatActivity() {
                             true
                         )
                         webLoadingTickRunnable = null
+                        scheduleConversationAutoRecover()
                         return
                     }
                     WebLoadingPhase.BLOCKED -> {
@@ -1982,7 +2013,8 @@ class MainActivity : AppCompatActivity() {
             override fun run() {
                 if (webLoadingMaskProbeRunnable !== this) return
                 if (currentMode != ShellMode.CONVERSATION_CARD || webLoadingMaskTargetKey != targetKey ||
-                    !::conversationOverlay.isInitialized || !conversationOverlay.isWebLoadingMaskShowing()) {
+                    !::conversationOverlay.isInitialized ||
+                    !(conversationOverlay.isWebLoadingMaskShowing() || conversationOverlay.silentLoading)) {
                     webLoadingMaskProbeRunnable = null
                     return
                 }
@@ -2022,6 +2054,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun resetWebLoadErrorRetry() {
         cancelWebLoadErrorRetry()
+        webLoadErrorBackoff.reset()
         webLoadErrorRetryAttempt = 0
         webLoadErrorUrl = ""
     }
@@ -2040,6 +2073,15 @@ class MainActivity : AppCompatActivity() {
 
     private fun coverMainFrameLoadError() {
         if (currentMode == ShellMode.CONVERSATION_CARD && ::conversationOverlay.isInitialized &&
+            conversationOverlay.visibility == View.VISIBLE && conversationOverlay.silentLoading) {
+            // Keep the cached transcript visible; retries continue in the background and a
+            // hard failure is surfaced by the loading state machine.
+            val key = currentWebTargetKeyForReady()
+            if (key.isNotBlank()) {
+                webLoadingMaskTargetKey = key
+                scheduleWebLoadingMaskTimeout(key)
+            }
+        } else if (currentMode == ShellMode.CONVERSATION_CARD && ::conversationOverlay.isInitialized &&
             conversationOverlay.visibility == View.VISIBLE) {
             val key = currentWebTargetKeyForReady()
             cancelWebLoadingMaskCallbacks()
@@ -2119,6 +2161,8 @@ class MainActivity : AppCompatActivity() {
                             true
                         )
                     }
+                    // Never stay on the error screen forever: keep retrying with backoff.
+                    scheduleConversationAutoRecover()
                 }
                 is WebLoadErrorDecision.Ignore -> {
                     val currentPhase = webLoadingMachine.phase
@@ -2208,14 +2252,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun scheduleWebLoadErrorRetry() {
         cancelWebLoadErrorRetry()
-        val attempt = ++webLoadErrorRetryAttempt
-        val delayMs = when {
-            attempt <= 1 -> 900L
-            attempt == 2 -> 1800L
-            attempt == 3 -> 3500L
-            attempt == 4 -> 6000L
-            else -> 10000L
+        // Offline or in background: do not spin. ConnectionSupervisor / onResume restart it.
+        if (!ConnectionSupervisor.isOnline || !isForeground) {
+            Log.i("AG_CONN", "load-error retry parked online=${ConnectionSupervisor.isOnline} fg=$isForeground")
+            return
         }
+        val attempt = ++webLoadErrorRetryAttempt
+        val delayMs = webLoadErrorBackoff.nextDelayMs()
         val r = Runnable {
             webLoadErrorRetryRunnable = null
             val target = webLoadErrorUrl
@@ -2231,10 +2274,48 @@ class MainActivity : AppCompatActivity() {
         uiHandler.postDelayed(r, delayMs)
     }
 
+    private fun scheduleConversationAutoRecover() {
+        conversationRecoverRunnable?.let { uiHandler.removeCallbacks(it) }
+        conversationRecoverRunnable = null
+        if (!isForeground) return // onResume / network callback resume it
+        val delay = conversationRecoverBackoff.nextDelayMs()
+        Log.i("AG_CONN", "conversation auto-recover in ${delay}ms attempt=${conversationRecoverBackoff.attempt}")
+        val r = Runnable {
+            conversationRecoverRunnable = null
+            if (ConnectionSupervisor.isOnline) resumeStalledConversationLoad()
+        }
+        conversationRecoverRunnable = r
+        uiHandler.postDelayed(r, delay)
+    }
+
+    /** Restarts a conversation load that gave up (error / proxy block) once the network is usable. */
+    private fun resumeStalledConversationLoad() {
+        if (currentMode != ShellMode.CONVERSATION_CARD || !::conversationOverlay.isInitialized || webLoadingToken == 0L) return
+        if (!webLoadingMachine.onNetworkAvailable(SystemClock.uptimeMillis())) return
+        Log.i("AG_CONN", "resuming stalled conversation load")
+        startWebLoadingTick(webLoadingToken)
+        scheduleWebLoadingRetryRun(0L, lastAllowedConversationUrl)
+    }
+
+    private fun onNetworkRegained() {
+        if (isFinishing || isDestroyed) return
+        conversationRecoverBackoff.reset()
+        webLoadErrorBackoff.reset()
+        resumeStalledConversationLoad()
+        if (webLoadErrorUrl.isNotBlank() && webLoadErrorRetryRunnable == null &&
+            currentMode != ShellMode.CONVERSATION_CARD) {
+            scheduleWebLoadErrorRetry()
+        }
+    }
+
     private fun onWebTargetReady(key: String) {
         if (!::conversationOverlay.isInitialized) return
         if (webLoadingMaskTargetKey.isNotBlank() && webLoadingMaskTargetKey != key) return
         if (webLoadingMaskTargetKey.isBlank() && !conversationOverlay.isWebLoadingMaskShowing()) return
+        conversationOverlay.onLivePageReady()
+        conversationRecoverBackoff.reset()
+        conversationRecoverRunnable?.let { uiHandler.removeCallbacks(it) }
+        conversationRecoverRunnable = null
         cancelWebLoadingTick()
         cancelWebLoadingRetry()
         webLoadingMaskTimeout?.let { uiHandler.removeCallbacks(it) }
@@ -2555,8 +2636,19 @@ class MainActivity : AppCompatActivity() {
             }
             // New chat reuses the preloaded welcome view (logo + greeting) immediately; never show the loading mask or icon animation for it.
             // Conversation switches keep the full-screen white mask + bouncing Antigravity icon until the live page is ready.
-            val shouldShowLoadingMask = mode != "newchat" && !skipLoadingMask
-            if (!shouldShowLoadingMask) {
+            // With a cached transcript on screen, load the live page silently behind it: no
+            // white mask / bouncing icon, the reader's position stays where it is. The loading
+            // state machine still runs so hard failures (blocked / signed out) surface.
+            val silent = usedCache && mode != "newchat" && !skipLoadingMask
+            val shouldShowLoadingMask = mode != "newchat" && !skipLoadingMask && !silent
+            if (silent) {
+                cancelWebLoadingMaskCallbacks()
+                webLoadingMaskTargetKey = webTargetKey
+                webLoadingLastErrorText = ""
+                conversationOverlay.beginSilentLoading()
+                webLoadingToken = webLoadingMachine.beginNavigation(webTargetKey, SystemClock.uptimeMillis())
+                startWebLoadingTick(webLoadingToken)
+            } else if (!shouldShowLoadingMask) {
                 cancelWebLoadingTick()
                 cancelWebLoadingRetry()
                 webLoadingMachine.reset()
@@ -2583,6 +2675,8 @@ class MainActivity : AppCompatActivity() {
             }
             if (shouldShowLoadingMask) {
                 conversationOverlay.bringWebLoadingMaskToFront()
+                scheduleWebLoadingMaskTimeout(webTargetKey)
+            } else if (silent) {
                 scheduleWebLoadingMaskTimeout(webTargetKey)
             }
         } else {
@@ -3065,14 +3159,27 @@ class MainActivity : AppCompatActivity() {
 
             override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
                 Log.w(TAG, "AG_PERF RenderProcessGone didCrash=${detail?.didCrash() ?: false}")
-                if (view == null) return false
+                // Always return true: returning false lets Android kill the whole app process.
+                if (view == null) return true
+                if (isDestroyed || isFinishing) {
+                    // Never rebuild into a dead Activity (leak + invisible WebView).
+                    WebViewHolder.recreateHeadless()
+                    return true
+                }
                 return try {
                     val previewEnabled = AppPrefs.isSnapshotPreviewEnabled(this@MainActivity)
                     snapshotSessionActive = previewEnabled
                     if (previewEnabled) {
-                        val local = ChatSnapshotStore.load(this@MainActivity)
-                        local?.let { showSnapshotOverlay(it) }
-                        maybeFetchRemoteSnapshot(WebViewHolder.lastOfficialUrl, local)
+                        // Snapshot file can be up to 16 MB: read/parse off the UI thread.
+                        val appCtx = applicationContext
+                        Thread({
+                            val local = ChatSnapshotStore.load(appCtx)
+                            runOnUiThread {
+                                if (isFinishing || isDestroyed || !snapshotSessionActive) return@runOnUiThread
+                                local?.let { showSnapshotOverlay(it) }
+                                maybeFetchRemoteSnapshot(WebViewHolder.lastOfficialUrl, local)
+                            }
+                        }, "snapshot-load").apply { isDaemon = true }.start()
                     }
                     val rebuilt = WebViewHolder.recreateAfterRenderProcessGone(
                         this@MainActivity,
@@ -3087,7 +3194,8 @@ class MainActivity : AppCompatActivity() {
                     true
                 } catch (e: Exception) {
                     Log.e(TAG, "Failed to recreate WebView after renderer exit", e)
-                    false
+                    WebViewHolder.recreateHeadless()
+                    true
                 }
             }
         }
@@ -3376,6 +3484,10 @@ class MainActivity : AppCompatActivity() {
                     postCloseOAuthPopup()
                 }
             }
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                postCloseOAuthPopup()
+                return true
+            }
         }
         child.webChromeClient = object : WebChromeClient() {
             override fun onCloseWindow(window: WebView?) {
@@ -3526,10 +3638,34 @@ class MainActivity : AppCompatActivity() {
         val target = candidates.map { it.trim() }
             .firstOrNull { it.isNotBlank() && it != current && isAllowedConversationWebUrl(it) }
             ?: return
+        // Loop guard: if the allowed URL keeps redirecting to a rejected URL (e.g. expired
+        // session -> other /c/ or /r/), stop after 3 restores per target in 30 s and surface
+        // a recoverable error instead of reloading forever.
+        val now = SystemClock.uptimeMillis()
+        if (target != restoreGuardTarget || now - restoreGuardWindowStart > 30_000L) {
+            restoreGuardTarget = target
+            restoreGuardWindowStart = now
+            restoreGuardCount = 0
+        }
+        if (++restoreGuardCount > 3) {
+            Log.w(TAG, "Restore loop detected for $target; giving up")
+            if (currentMode == ShellMode.CONVERSATION_CARD && ::conversationOverlay.isInitialized) {
+                conversationOverlay.renderLoadingMaskPhase(
+                    WebLoadingPhase.ERROR_RECOVERABLE,
+                    "会话页面反复跳转，可能登录已过期或会话不可用",
+                    true
+                )
+            }
+            return
+        }
         try { WebViewHolder.get()?.stopLoading() } catch (_: Exception) {}
         Log.w(TAG, "Restoring allowed conversation page: $target")
         WebViewHolder.loadUrl(target)
     }
+
+    private var restoreGuardTarget = ""
+    private var restoreGuardWindowStart = 0L
+    private var restoreGuardCount = 0
 
     // ---- Official QR pairing -------------------------------------------------
 
@@ -4659,11 +4795,13 @@ class MainActivity : AppCompatActivity() {
             negativeLabel = getString(R.string.action_cancel),
             isDestructive = true
         ) {
-            try {
-                android.webkit.CookieManager.getInstance().removeAllCookies(null)
-                android.webkit.CookieManager.getInstance().flush()
-            } catch (_: Exception) {
-            }
+            // Wipe the previous account's local data so the next user never sees it.
+            try { android.webkit.WebStorage.getInstance().deleteAllData() } catch (_: Exception) {}
+            val appCtx = applicationContext
+            Thread({
+                runCatching { LocalStorageManager.deleteAllTextMessages(appCtx) }
+                runCatching { ChatSnapshotStore.clearAll(appCtx) }
+            }, "signout-wipe").apply { isDaemon = true }.start()
             ShellCache.clear(this)
             conversationsView.setConversations(emptyList())
             profileView.applyProfileJson("{\"signedOut\":true}")
@@ -4675,8 +4813,22 @@ class MainActivity : AppCompatActivity() {
             navBar.setAvatarBitmap(null)
             syncProfileMembership("{\"signedOut\":true}")
             WebViewHolder.get()?.clearCache(true)
-            WebViewHolder.loadUrl(KeepAliveService.START_URL)
-            openNewChatCard()
+            // removeAllCookies is asynchronous: reload only after the cookies are really gone,
+            // otherwise the page can come back signed in as the old account.
+            val reload = {
+                if (!isFinishing && !isDestroyed) {
+                    WebViewHolder.loadUrl(KeepAliveService.START_URL)
+                    openNewChatCard()
+                }
+            }
+            try {
+                android.webkit.CookieManager.getInstance().removeAllCookies { _ ->
+                    try { android.webkit.CookieManager.getInstance().flush() } catch (_: Exception) {}
+                    runOnUiThread { reload() }
+                }
+            } catch (_: Exception) {
+                reload()
+            }
         }
     }
 
@@ -6707,6 +6859,10 @@ class MainActivity : AppCompatActivity() {
                 super.onPageFinished(view, u)
                 CookieManager.getInstance().flush()
                 if (isAntigravityHost(u ?: view?.url)) postCloseOAuthPopup()
+            }
+            override fun onRenderProcessGone(view: WebView?, detail: RenderProcessGoneDetail?): Boolean {
+                postCloseOAuthPopup()
+                return true
             }
         }
         child.webChromeClient = object : WebChromeClient() {

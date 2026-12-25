@@ -197,6 +197,14 @@ class ConversationOverlayView(context: Context) : LinearLayout(context) {
     fun endSilentLoading() {
         silentLoading = false
     }
+
+    /** Live page is ready: leave silent mode and cross-fade the cached copy away. */
+    fun onLivePageReady() {
+        silentLoading = false
+        if (webMessageMode && nativeCacheVisible) hideNativeCacheOverlay(animated = true)
+    }
+
+    fun hasNativeCacheVisible(): Boolean = nativeCacheVisible
     private var nativeNewChatVisible = false
     private var attachedCount = 0
     private var attachedLabel = ""
@@ -1599,6 +1607,7 @@ class ConversationOverlayView(context: Context) : LinearLayout(context) {
     fun setWebMessageMode(enabled: Boolean) {
         webMessageMode = enabled
         nativeCacheVisible = false
+        silentLoading = false
         hideNativeNewChatWelcome()
         setBackgroundColor(ConvStyle.WHITE)
         scrollHost.setBackgroundColor(ConvStyle.WHITE)
@@ -1651,6 +1660,9 @@ class ConversationOverlayView(context: Context) : LinearLayout(context) {
     fun prepareForTarget(mode: String, conversationId: String?) {
         suggestions?.dismiss()
         nativeCacheVisible = false
+        silentLoading = false
+        pullScroll.animate().cancel()
+        pullScroll.alpha = 1f
         hideNativeNewChatWelcome()
         val normalizedMode = if (mode == "conversation") "conversation" else "newchat"
         val targetId = conversationId.orEmpty().trim()
@@ -1820,6 +1832,8 @@ class ConversationOverlayView(context: Context) : LinearLayout(context) {
         hideNativeNewChatWelcome()
         if (webMessageMode) {
             nativeCacheVisible = true
+            pullScroll.animate().cancel()
+            pullScroll.alpha = 1f
             pullScroll.visibility = View.VISIBLE
             scrollHost.bringChildToFront(pullScroll)
         }
@@ -1833,7 +1847,6 @@ class ConversationOverlayView(context: Context) : LinearLayout(context) {
     private fun hideNativeCacheOverlay(animated: Boolean = true) {
         if (!nativeCacheVisible) return
         nativeCacheVisible = false
-        silentLoading = false
         if (nativeNewChatVisible) return
         pullScroll.animate().cancel()
         val finish = {
